@@ -89,7 +89,7 @@ export class SyncEngine {
    */
   sendCursor(wx, wy) {
     const now = Date.now();
-    if (now - this._lastCursorSent < 45) return;
+    if (now - this._lastCursorSent < 80) return;
     this._lastCursorSent = now;
     this.transport.broadcast('ephem', {
       type: 'cursor',

@@ -2,8 +2,12 @@ import { resolveColor, resolveStrokeWidth } from '../model/palette.js';
 import { getStrokeBounds } from '../model/geometry.js';
 
 /**
- * High-DPI 2D canvas renderer for freehand strokes, live draft strokes, subtle dot grid, and stroke selection boxes.
- * Uses dirty-flag requestAnimationFrame scheduling so idle boards use zero CPU.
+ * High-DPI 2D canvas renderer optimized for older phones & desktop:
+ * - Caps DPR at 2x (Retina-sharp while cutting GPU fill-rate by >55% on 3x phones).
+ * - Renders the dot grid with a cached offscreen tile pattern (1 fillRect vs thousands of arc calls).
+ * - Caches committed strokes + grid on an offscreen static canvas so freehand drawing only
+ *   blits the cached bitmap + renders the single active draft stroke.
+ * - Caches stroke bounding boxes in a WeakMap for O(1) viewport culling.
  */
 export class CanvasRenderer {
   /**
@@ -26,6 +30,20 @@ export class CanvasRenderer {
     this.dpr = 1;
     this._rafId = 0;
     this._dirty = false;
+    this._staticDirty = true;
+
+    // Offscreen cache for static committed layer (grid + committed strokes + selection box)
+    this._staticCanvas = document.createElement('canvas');
+    this._staticCtx = this._staticCanvas.getContext('2d');
+
+    // Offscreen tile cache for dot grid pattern
+    this._gridTile = document.createElement('canvas');
+    this._gridTileKey = '';
+    /** @type {CanvasPattern | null} */
+    this._gridPattern = null;
+
+    /** @type {WeakMap<object, { minX: number, minY: number, maxX: number, maxY: number }>} */
+    this._boundsCache = new WeakMap();
 
     /** @type {import('../model/types.js').StrokeItem | null} */
     this.localDraft = null;
@@ -39,11 +57,24 @@ export class CanvasRenderer {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    this.dpr = Math.min(window.devicePixelRatio || 1, 3);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.width = Math.max(1, rect.width);
     this.height = Math.max(1, rect.height);
-    this.canvas.width = Math.round(this.width * this.dpr);
-    this.canvas.height = Math.round(this.height * this.dpr);
+    const pw = Math.round(this.width * this.dpr);
+    const ph = Math.round(this.height * this.dpr);
+    this.canvas.width = pw;
+    this.canvas.height = ph;
+    this._staticCanvas.width = pw;
+    this._staticCanvas.height = ph;
+    this._gridTileKey = '';
+    this.markStaticDirty();
+  }
+
+  /**
+   * Mark the committed static layer (grid + committed strokes + selection) dirty.
+   */
+  markStaticDirty() {
+    this._staticDirty = true;
     this.requestRender();
   }
 
@@ -89,22 +120,55 @@ export class CanvasRenderer {
 
     const theme = this.deps.getTheme();
     const vp = this.deps.viewport;
+
+    if (this._staticDirty) {
+      this._renderStaticLayer(vp, theme);
+      this._staticDirty = false;
+    }
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.drawImage(this._staticCanvas, 0, 0);
+
+    // Draw only active in-progress strokes on top of the cached static layer
+    if (this.localDraft || this.remoteDrafts.size > 0) {
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.translate(vp.x, vp.y);
+      ctx.scale(vp.scale, vp.scale);
+
+      for (const draft of this.remoteDrafts.values()) {
+        this._drawStroke(ctx, draft, theme, 0.85);
+      }
+      if (this.localDraft) {
+        this._drawStroke(ctx, this.localDraft, theme);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * @param {import('../core/viewport.js').Viewport} vp
+   * @param {import('../model/types.js').ThemeMode} theme
+   */
+  _renderStaticLayer(vp, theme) {
+    const ctx = this._staticCtx;
+    if (!ctx) return;
+
     const selectedId = this.deps.getSelectedId();
 
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // Optional subtle dot grid in world coordinates
     if (this.deps.getShowGrid()) {
       this._drawDotGrid(ctx, vp, theme);
     }
 
-    // Apply camera transform
     ctx.translate(vp.x, vp.y);
     ctx.scale(vp.scale, vp.scale);
 
-    // Compute visible world bounds for cheap culling
     const pad = 60 / vp.scale;
     const viewMinX = -vp.x / vp.scale - pad;
     const viewMinY = -vp.y / vp.scale - pad;
@@ -114,7 +178,11 @@ export class CanvasRenderer {
     let selectedStroke = null;
     for (const item of this.deps.state.getAllActive()) {
       if (item.type !== 'stroke') continue;
-      const b = getStrokeBounds(item);
+      let b = this._boundsCache.get(item);
+      if (!b) {
+        b = getStrokeBounds(item);
+        this._boundsCache.set(item, b);
+      }
       if (b.maxX < viewMinX || b.minX > viewMaxX || b.maxY < viewMinY || b.minY > viewMaxY) {
         continue;
       }
@@ -124,17 +192,6 @@ export class CanvasRenderer {
       }
     }
 
-    // Remote in-progress strokes
-    for (const draft of this.remoteDrafts.values()) {
-      this._drawStroke(ctx, draft, theme, 0.85);
-    }
-
-    // Local in-progress stroke
-    if (this.localDraft) {
-      this._drawStroke(ctx, this.localDraft, theme);
-    }
-
-    // Selection frame for selected stroke
     if (selectedStroke) {
       this._drawSelectionBox(ctx, selectedStroke, vp.scale, theme);
     }
@@ -143,6 +200,7 @@ export class CanvasRenderer {
   }
 
   /**
+   * Renders the dot grid in a single GPU fillRect using a cached offscreen tile pattern.
    * @param {CanvasRenderingContext2D} ctx
    * @param {import('../core/viewport.js').Viewport} vp
    * @param {import('../model/types.js').ThemeMode} theme
@@ -153,27 +211,40 @@ export class CanvasRenderer {
     while (spacing * vp.scale > 64) spacing /= 2;
 
     const screenSpacing = spacing * vp.scale;
+    const tilePx = Math.max(8, Math.round(screenSpacing));
     const alpha = Math.min(0.65, Math.max(0.15, (screenSpacing - 12) / 28));
-    ctx.fillStyle = theme === 'blackboard'
-      ? `rgba(148, 163, 184, ${alpha * 0.45})`
-      : `rgba(120, 113, 108, ${alpha * 0.5})`;
-
-    const startWorldX = Math.floor((-vp.x / vp.scale) / spacing) * spacing;
-    const endWorldX = Math.ceil(((this.width - vp.x) / vp.scale) / spacing) * spacing;
-    const startWorldY = Math.floor((-vp.y / vp.scale) / spacing) * spacing;
-    const endWorldY = Math.ceil(((this.height - vp.y) / vp.scale) / spacing) * spacing;
-
+    const alphaKey = Math.round(alpha * 20);
     const radius = Math.min(1.5, Math.max(0.9, vp.scale * 1.1));
-    ctx.beginPath();
-    for (let wx = startWorldX; wx <= endWorldX; wx += spacing) {
-      const sx = wx * vp.scale + vp.x;
-      for (let wy = startWorldY; wy <= endWorldY; wy += spacing) {
-        const sy = wy * vp.scale + vp.y;
-        ctx.moveTo(sx + radius, sy);
-        ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+    const tileKey = `${theme}|${tilePx}|${alphaKey}|${Math.round(radius * 10)}`;
+
+    if (this._gridTileKey !== tileKey) {
+      this._gridTile.width = tilePx;
+      this._gridTile.height = tilePx;
+      const tctx = this._gridTile.getContext('2d');
+      if (tctx) {
+        tctx.clearRect(0, 0, tilePx, tilePx);
+        tctx.fillStyle =
+          theme === 'blackboard'
+            ? `rgba(148, 163, 184, ${alpha * 0.45})`
+            : `rgba(120, 113, 108, ${alpha * 0.5})`;
+        tctx.beginPath();
+        tctx.arc(tilePx * 0.5, tilePx * 0.5, radius, 0, Math.PI * 2);
+        tctx.fill();
+        this._gridPattern = ctx.createPattern(this._gridTile, 'repeat');
+        this._gridTileKey = tileKey;
       }
     }
-    ctx.fill();
+
+    if (!this._gridPattern) return;
+
+    const offsetX = ((vp.x % tilePx) + tilePx) % tilePx - tilePx * 0.5;
+    const offsetY = ((vp.y % tilePx) + tilePx) % tilePx - tilePx * 0.5;
+
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    ctx.fillStyle = this._gridPattern;
+    ctx.fillRect(-offsetX, -offsetY, this.width + tilePx, this.height + tilePx);
+    ctx.restore();
   }
 
   /**
@@ -204,7 +275,6 @@ export class CanvasRenderer {
       return;
     }
 
-    // Subtle average pressure modulation when stylus provides non-default pressure
     let avgPressure = 0.5;
     let hasPressure = false;
     for (let i = 0; i < pts.length; i++) {
@@ -246,7 +316,7 @@ export class CanvasRenderer {
    * @param {import('../model/types.js').ThemeMode} theme
    */
   _drawSelectionBox(ctx, stroke, scale, theme) {
-    const b = getStrokeBounds(stroke);
+    const b = this._boundsCache.get(stroke) || getStrokeBounds(stroke);
     const pad = 8 / scale;
     ctx.save();
     ctx.strokeStyle = theme === 'blackboard' ? '#60a5fa' : '#2563eb';

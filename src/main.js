@@ -353,7 +353,7 @@ async function bootstrap() {
     onToggleGrid: () => {
       showGrid = !showGrid;
       saveShowGrid(showGrid);
-      canvasRenderer.requestRender();
+      canvasRenderer.markStaticDirty();
     },
     onClearBoard: () => {
       const { before, after } = state.clearLocal(getClientId());
@@ -367,13 +367,13 @@ async function bootstrap() {
 
   // 9. Reactive wiring across subsystems
   bus.on('viewport:change', () => {
-    canvasRenderer.requestRender();
+    canvasRenderer.markStaticDirty();
     latexOverlay.syncViewport();
     cursorOverlay.syncViewport();
   });
 
   bus.on('state:change', ({ source }) => {
-    canvasRenderer.requestRender();
+    canvasRenderer.markStaticDirty();
     latexOverlay.syncAll(false);
     if (source !== 'storage') {
       scheduleSave();
@@ -381,12 +381,12 @@ async function bootstrap() {
   });
 
   bus.on('theme:change', () => {
-    canvasRenderer.requestRender();
+    canvasRenderer.markStaticDirty();
     latexOverlay.syncStyles();
   });
 
   bus.on('selection:change', () => {
-    canvasRenderer.requestRender();
+    canvasRenderer.markStaticDirty();
     latexOverlay.syncStyles();
   });
 

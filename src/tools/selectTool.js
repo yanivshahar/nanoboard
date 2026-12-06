@@ -1,8 +1,12 @@
 import { hitTestStroke, translateStroke } from '../model/geometry.js';
 import { cloneItem } from '../core/state.js';
 
+const SYNC_THROTTLE_MS = 75;
+
 /**
- * Select, move, and scale tool for LaTeX nodes and freehand strokes.
+ * Select, move, scale, and width-resize tool for LaTeX nodes and freehand strokes.
+ * Updates DOM locally at 60fps during drag/resize and throttles state/network commits
+ * so older phones and remote peers stay silky smooth.
  *
  * @param {{
  *   state: import('../core/state.js').BoardState,
@@ -16,12 +20,18 @@ import { cloneItem } from '../core/state.js';
  * @returns {import('../model/types.js').Tool}
  */
 export function createSelectTool(deps) {
-  /** @type {'none' | 'move' | 'resize'} */
+  /** @type {'none' | 'move' | 'scale' | 'width'} */
   let mode = 'none';
   /** @type {import('../model/types.js').BoardItem | null} */
   let startItem = null;
+  /** @type {import('../model/types.js').BoardItem | null} */
+  let latestItem = null;
   let startWorld = { x: 0, y: 0 };
-  let startResizeDist = 1;
+  let startResizeDist = 20;
+  let startWidth = 240;
+  let lastScale = 1;
+  let lastWidth = 240;
+  let lastSyncAt = 0;
   let moved = false;
 
   function findItemAt(ev) {
@@ -45,9 +55,42 @@ export function createSelectTool(deps) {
     return null;
   }
 
+  function startScaleResize(item, ev) {
+    deps.setSelectedId(item.id);
+    mode = 'scale';
+    startItem = cloneItem(item);
+    latestItem = cloneItem(item);
+    startWorld = { x: ev.wx, y: ev.wy };
+    startResizeDist = Math.max(20, Math.hypot(ev.wx - item.x, ev.wy - item.y));
+    lastScale = item.scale || 1;
+    lastSyncAt = 0;
+    moved = false;
+  }
+
+  function startWidthResize(item, ev) {
+    deps.setSelectedId(item.id);
+    mode = 'width';
+    startItem = cloneItem(item);
+    latestItem = cloneItem(item);
+    startWorld = { x: ev.wx, y: ev.wy };
+    startWidth = item.width || deps.latexOverlay.getNodeUnscaledWidth(item.id);
+    lastWidth = startWidth;
+    lastSyncAt = 0;
+    moved = false;
+  }
+
+  function maybeSync(nextItem, force = false) {
+    latestItem = nextItem;
+    const now = Date.now();
+    if (!force && now - lastSyncAt < SYNC_THROTTLE_MS) return;
+    lastSyncAt = now;
+    deps.state.upsertLocal(nextItem, deps.getClientId());
+  }
+
   function resetDrag() {
     mode = 'none';
     startItem = null;
+    latestItem = null;
     moved = false;
   }
 
@@ -58,20 +101,44 @@ export function createSelectTool(deps) {
     shortcut: 'V',
 
     onPointerDown(ev) {
-      // Corner resize handle on a selected LaTeX node
+      // 1. Explicit corner scale handle hit
       if (ev.isResizeHandle && ev.latexId) {
         const item = deps.state.get(ev.latexId);
         if (item && !item.deleted && item.type === 'latex') {
-          deps.setSelectedId(item.id);
-          mode = 'resize';
-          startItem = cloneItem(item);
-          startWorld = { x: ev.wx, y: ev.wy };
-          startResizeDist = Math.max(12, Math.hypot(ev.wx - item.x, ev.wy - item.y));
-          moved = false;
+          startScaleResize(item, ev);
           return;
         }
       }
 
+      // 2. Explicit right-edge width handle hit (mixed text boxes)
+      if (ev.isWidthHandle && ev.latexId) {
+        const item = deps.state.get(ev.latexId);
+        if (item && !item.deleted && item.type === 'latex') {
+          startWidthResize(item, ev);
+          return;
+        }
+      }
+
+      // 3. Proximity fallback for handles on the currently selected LaTeX node (mobile finger friendly)
+      const currentSelectedId = deps.getSelectedId();
+      if (currentSelectedId) {
+        const handleKind = deps.latexOverlay.getSelectedHandleHit(
+          currentSelectedId,
+          ev.wx,
+          ev.wy,
+          deps.getScale()
+        );
+        if (handleKind) {
+          const item = deps.state.get(currentSelectedId);
+          if (item && !item.deleted && item.type === 'latex') {
+            if (handleKind === 'scale') startScaleResize(item, ev);
+            else startWidthResize(item, ev);
+            return;
+          }
+        }
+      }
+
+      // 4. Select & move item under pointer
       const hit = findItemAt(ev);
       if (!hit) {
         deps.setSelectedId(null);
@@ -82,7 +149,9 @@ export function createSelectTool(deps) {
       deps.setSelectedId(hit.id);
       mode = 'move';
       startItem = cloneItem(hit);
+      latestItem = cloneItem(hit);
       startWorld = { x: ev.wx, y: ev.wy };
+      lastSyncAt = 0;
       moved = false;
     },
 
@@ -96,46 +165,40 @@ export function createSelectTool(deps) {
         moved = true;
 
         if (startItem.type === 'latex') {
-          deps.state.upsertLocal(
-            {
-              ...startItem,
-              x: Math.round((startItem.x + dx) * 100) / 100,
-              y: Math.round((startItem.y + dy) * 100) / 100,
-            },
-            deps.getClientId()
-          );
+          const nx = Math.round((startItem.x + dx) * 100) / 100;
+          const ny = Math.round((startItem.y + dy) * 100) / 100;
+          deps.latexOverlay.applyPreview(startItem.id, { x: nx, y: ny });
+          maybeSync({ ...startItem, x: nx, y: ny });
         } else if (startItem.type === 'stroke') {
-          deps.state.upsertLocal(
-            {
-              ...startItem,
-              points: translateStroke(startItem, dx, dy),
-            },
-            deps.getClientId()
-          );
+          maybeSync({ ...startItem, points: translateStroke(startItem, dx, dy) });
         }
-      } else if (mode === 'resize' && startItem.type === 'latex') {
+      } else if (mode === 'scale' && startItem.type === 'latex') {
         const currDist = Math.max(12, Math.hypot(ev.wx - startItem.x, ev.wy - startItem.y));
         const ratio = currDist / startResizeDist;
-        const nextScale = Math.min(4, Math.max(0.5, Math.round((startItem.scale || 1) * ratio * 100) / 100));
-        if (nextScale !== (startItem.scale || 1)) {
+        const nextScale = Math.min(4, Math.max(0.4, Math.round((startItem.scale || 1) * ratio * 100) / 100));
+        if (nextScale !== lastScale) {
+          lastScale = nextScale;
           moved = true;
-          deps.state.upsertLocal(
-            {
-              ...startItem,
-              scale: nextScale,
-            },
-            deps.getClientId()
-          );
+          deps.latexOverlay.applyPreview(startItem.id, { scale: nextScale });
+          maybeSync({ ...startItem, scale: nextScale });
+        }
+      } else if (mode === 'width' && startItem.type === 'latex') {
+        const nodeScale = startItem.scale || 1;
+        const deltaUnscaled = (ev.wx - startWorld.x) / nodeScale;
+        const nextWidth = Math.round(Math.min(900, Math.max(110, startWidth + deltaUnscaled)));
+        if (nextWidth !== lastWidth) {
+          lastWidth = nextWidth;
+          moved = true;
+          deps.latexOverlay.applyPreview(startItem.id, { width: nextWidth });
+          maybeSync({ ...startItem, width: nextWidth });
         }
       }
     },
 
     onPointerUp() {
-      if (moved && startItem) {
-        const current = deps.state.get(startItem.id);
-        if (current) {
-          deps.history.push([startItem], [current]);
-        }
+      if (moved && startItem && latestItem) {
+        const finalSaved = deps.state.upsertLocal(latestItem, deps.getClientId());
+        deps.history.push([startItem], [finalSaved]);
       }
       resetDrag();
     },

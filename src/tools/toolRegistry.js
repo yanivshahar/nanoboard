@@ -69,6 +69,9 @@ export class ToolRegistry {
       prev.onCancel?.();
       prev.onDeactivate?.();
     }
+    this._pointers.clear();
+    this._primaryPointerId = null;
+    this._isPinching = false;
     this.activeToolId = id;
     if (id !== 'select') {
       this.setSelectedId(null);
@@ -136,6 +139,7 @@ export class ToolRegistry {
     const target = /** @type {HTMLElement | null} */ (e.target instanceof HTMLElement ? e.target : null);
     const latexEl = target ? target.closest('.latex-node') : null;
     const isResizeHandle = Boolean(target && target.closest('.latex-resize-handle'));
+    const isWidthHandle = Boolean(target && target.closest('.latex-width-handle'));
     return {
       originalEvent: e,
       sx,
@@ -146,6 +150,7 @@ export class ToolRegistry {
       latexEl: /** @type {HTMLElement | null} */ (latexEl),
       latexId: latexEl ? latexEl.dataset.id || null : null,
       isResizeHandle,
+      isWidthHandle,
     };
   }
 
@@ -171,7 +176,14 @@ export class ToolRegistry {
     const rect = this.stageEl.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    this._pointers.set(e.pointerId, { x: sx, y: sy });
+
+    // Only track multi-touch pointers for pinch-zoom; mouse never pinches and clears any stale pointers
+    if (e.pointerType === 'touch') {
+      this._pointers.set(e.pointerId, { x: sx, y: sy });
+    } else {
+      this._pointers.clear();
+      this._isPinching = false;
+    }
 
     // 2-finger pinch-zoom & pan on touchscreens
     if (this._pointers.size === 2) {
@@ -207,8 +219,14 @@ export class ToolRegistry {
 
     const toolEv = this._makeToolEvent(e);
 
-    // Quick touch double-tap on a LaTeX node opens editor immediately (except when erasing)
-    if (e.pointerType !== 'mouse' && toolEv.latexId && !toolEv.isResizeHandle && this.activeToolId !== 'eraser') {
+    // Quick touch double-tap on a LaTeX node opens editor immediately (except when erasing or grabbing handles)
+    if (
+      e.pointerType !== 'mouse' &&
+      toolEv.latexId &&
+      !toolEv.isResizeHandle &&
+      !toolEv.isWidthHandle &&
+      this.activeToolId !== 'eraser'
+    ) {
       const now = Date.now();
       if (this._lastLatexTap.id === toolEv.latexId && now - this._lastLatexTap.time < 340) {
         this._lastLatexTap = { id: null, time: 0 };
@@ -233,8 +251,15 @@ export class ToolRegistry {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
-    // Broadcast live cursor position to remote peers
-    if (!this.deps.isModalOrEditorOpen() && sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
+    // Broadcast live cursor position to remote peers (skip idle touch events to save mobile CPU)
+    if (
+      (e.pointerType !== 'touch' || this._primaryPointerId !== null) &&
+      !this.deps.isModalOrEditorOpen() &&
+      sx >= 0 &&
+      sy >= 0 &&
+      sx <= rect.width &&
+      sy <= rect.height
+    ) {
       const world = this.deps.viewport.screenToWorld(sx, sy);
       this.deps.onCursorMove(world.x, world.y);
     }

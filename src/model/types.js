@@ -34,7 +34,8 @@
  *   content: string,
  *   mode: LatexMode,
  *   color: PaletteKey,
- *   scale: number
+ *   scale: number,
+ *   width?: number
  * }} LatexItem
  */
 

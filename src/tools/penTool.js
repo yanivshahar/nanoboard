@@ -35,7 +35,7 @@ export function createPenTool(deps) {
 
   function broadcastDraft(force = false) {
     const now = Date.now();
-    if (!force && now - lastBroadcast < 45) return;
+    if (!force && now - lastBroadcast < 65) return;
     lastBroadcast = now;
     deps.onDraftStroke(draft);
   }

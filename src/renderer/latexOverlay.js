@@ -26,6 +26,10 @@ export class LatexOverlay {
 
   syncViewport() {
     this.container.style.transform = this.deps.viewport.getCssTransform();
+    const selectedId = this.deps.getSelectedId();
+    if (selectedId) {
+      this._updateHandleScale(selectedId);
+    }
   }
 
   /**
@@ -62,8 +66,44 @@ export class LatexOverlay {
       const item = this.deps.state.get(id);
       if (!item || item.deleted || item.type !== 'latex') continue;
       entry.el.style.color = resolveColor(item.color, theme);
-      entry.el.classList.toggle('is-selected', id === selectedId);
+      const isSelected = id === selectedId;
+      entry.el.classList.toggle('is-selected', isSelected);
+      if (isSelected) {
+        this._updateHandleScale(id, item.scale || 1);
+      }
     }
+  }
+
+  /**
+   * Instant 60fps local DOM preview during drag/resize without rebuilding toolbar or flooding sync.
+   * @param {string} id
+   * @param {{ x?: number, y?: number, scale?: number, width?: number }} patch
+   */
+  applyPreview(id, patch) {
+    const entry = this.nodes.get(id);
+    if (!entry) return;
+    if (typeof patch.x === 'number') entry.el.style.left = `${patch.x}px`;
+    if (typeof patch.y === 'number') entry.el.style.top = `${patch.y}px`;
+    if (typeof patch.scale === 'number') {
+      entry.el.style.transform = `scale(${patch.scale})`;
+      this._updateHandleScale(id, patch.scale);
+    }
+    if (typeof patch.width === 'number' && patch.width > 0) {
+      entry.el.style.width = `${patch.width}px`;
+      entry.el.style.maxWidth = 'none';
+    }
+  }
+
+  /**
+   * @param {string} id
+   * @param {number} [nodeScale]
+   */
+  _updateHandleScale(id, nodeScale) {
+    const entry = this.nodes.get(id);
+    if (!entry) return;
+    const scale = nodeScale ?? this.deps.state.get(id)?.scale ?? 1;
+    const inv = Math.min(2.5, Math.max(0.35, 1 / (scale * this.deps.viewport.scale)));
+    entry.el.style.setProperty('--inv-scale', String(Math.round(inv * 1000) / 1000));
   }
 
   /**
@@ -83,11 +123,16 @@ export class LatexOverlay {
       const contentEl = document.createElement('div');
       contentEl.className = 'latex-node-content';
 
+      const widthHandle = document.createElement('div');
+      widthHandle.className = 'latex-width-handle';
+      widthHandle.title = 'Drag to change width';
+
       const handle = document.createElement('div');
       handle.className = 'latex-resize-handle';
       handle.title = 'Drag to scale';
 
       el.appendChild(contentEl);
+      el.appendChild(widthHandle);
       el.appendChild(handle);
       this.container.appendChild(el);
 
@@ -105,12 +150,65 @@ export class LatexOverlay {
     entry.el.style.color = resolveColor(item.color, theme);
     entry.el.classList.toggle('is-selected', item.id === selectedId);
 
+    if (mode === 'mixed' && typeof item.width === 'number' && item.width > 0) {
+      entry.el.style.width = `${item.width}px`;
+      entry.el.style.maxWidth = 'none';
+    } else {
+      entry.el.style.width = '';
+      entry.el.style.maxWidth = '';
+    }
+
+    this._updateHandleScale(item.id, scale);
+
     const nextKey = `${Boolean(katex)}|${mode}|${item.content}`;
     if (forceRerender || entry.renderKey !== nextKey) {
       const { html } = renderLatexContent(katex, item.content, mode);
       entry.contentEl.innerHTML = html || '<span class="latex-preview-placeholder">Empty</span>';
       entry.renderKey = nextKey;
     }
+  }
+
+  /**
+   * Return the current unscaled CSS offsetWidth of a LaTeX node.
+   * @param {string} id
+   * @returns {number}
+   */
+  getNodeUnscaledWidth(id) {
+    const entry = this.nodes.get(id);
+    return entry ? entry.el.offsetWidth : 240;
+  }
+
+  /**
+   * Check proximity (in screen pixels) to the selected LaTeX node's resize handles.
+   * Guarantees mobile touches slightly outside the small handle dot still grab it reliably.
+   * @param {string} id
+   * @param {number} wx
+   * @param {number} wy
+   * @param {number} viewportScale
+   * @returns {'scale' | 'width' | null}
+   */
+  getSelectedHandleHit(id, wx, wy, viewportScale) {
+    const item = this.deps.state.get(id);
+    if (!item || item.deleted || item.type !== 'latex') return null;
+    const b = this.getLatexNodeWorldBounds(id);
+    if (!b) return null;
+
+    const hitRadiusWorld = 24 / Math.max(0.15, viewportScale);
+
+    // Bottom-right scale corner handle
+    if (Math.hypot(wx - b.maxX, wy - b.maxY) <= hitRadiusWorld) {
+      return 'scale';
+    }
+
+    // Right-edge width handle (mixed mode only)
+    if (item.mode === 'mixed') {
+      const midY = (b.minY + b.maxY) * 0.5;
+      if (Math.abs(wx - b.maxX) <= hitRadiusWorld && Math.abs(wy - midY) <= Math.max(hitRadiusWorld, (b.maxY - b.minY) * 0.35)) {
+        return 'width';
+      }
+    }
+
+    return null;
   }
 
   /**

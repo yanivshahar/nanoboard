@@ -52,6 +52,7 @@ export class LatexEditorUI {
 
     this._open = false;
     this._session = null;
+    this._previewRaf = 0;
 
     this._onOutsidePointerDown = (e) => {
       if (!this._open) return;
@@ -121,6 +122,7 @@ export class LatexEditorUI {
     if (!this._open) return;
     this._open = false;
     this._session = null;
+    this._previewRaf = 0;
     document.removeEventListener('pointerdown', this._onOutsidePointerDown, true);
     this.rootEl.classList.add('hidden');
     this.rootEl.innerHTML = '';
@@ -242,7 +244,7 @@ export class LatexEditorUI {
       if (this._session) {
         this._session.content = this._textarea.value;
       }
-      this._updatePreview();
+      this._schedulePreview();
     });
 
     this._textarea.addEventListener('keydown', (e) => {
@@ -284,6 +286,14 @@ export class LatexEditorUI {
       this._session.content = ta.value;
     }
     this._updatePreview();
+  }
+
+  _schedulePreview() {
+    if (this._previewRaf) return;
+    this._previewRaf = requestAnimationFrame(() => {
+      this._previewRaf = 0;
+      this._updatePreview();
+    });
   }
 
   _updatePreview() {
