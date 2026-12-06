@@ -12,7 +12,7 @@ const ICONS = {
 export function generateRoomId() {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
   let suffix = '';
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     suffix += chars[Math.floor(Math.random() * chars.length)];
   }
   return `math-${suffix}`;
@@ -191,7 +191,7 @@ export class RoomBarUI {
     this._peerText.textContent = `${this._peerCount}`;
     const statusLabel =
       this._status === 'online'
-        ? 'Connected (P2P)'
+        ? 'Connected (Live · E2EE)'
         : this._status === 'connecting'
           ? 'Connecting…'
           : 'Offline (local only)';

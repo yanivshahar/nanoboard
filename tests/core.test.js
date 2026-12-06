@@ -10,6 +10,12 @@ import {
   renderLatexContent,
 } from '../src/model/geometry.js';
 import { resolveColor, resolveStrokeWidth } from '../src/model/palette.js';
+import {
+  encodeRemainingLength,
+  buildPublishPacket,
+  MqttPacketParser,
+} from '../src/sync/mqttRelayTransport.js';
+import { deriveRoomCrypto, encryptPayload, decryptPayload } from '../src/sync/crypto.js';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg || 'Assertion failed');
@@ -215,6 +221,56 @@ export async function runTests() {
     assert(mixedRes.html.includes('katex-inline'), 'inline math rendered');
     assert(mixedRes.html.includes('katex-display'), 'display math rendered');
     assert(mixedRes.html.includes('<br>'), 'newlines converted to <br>');
+  });
+
+  await test('MQTT binary framing handles multi-byte lengths (>127B) and fragmented chunks', () => {
+    const len1 = encodeRemainingLength(127);
+    assert(len1.length === 1 && len1[0] === 127, '1-byte remaining length');
+    const len2 = encodeRemainingLength(128);
+    assert(len2.length === 2 && len2[0] === 0x80 && len2[1] === 0x01, '2-byte remaining length');
+
+    const payload1 = new TextEncoder().encode('hello');
+    const payload2 = new Uint8Array(600);
+    for (let i = 0; i < payload2.length; i++) payload2[i] = i & 0xff;
+
+    const pkt1 = buildPublishPacket('nb1/topic-a', payload1);
+    const pkt2 = buildPublishPacket('nb1/topic-b', payload2);
+
+    // Concatenate both packets and feed in tiny fragmented chunks
+    const stream = new Uint8Array(pkt1.length + pkt2.length);
+    stream.set(pkt1, 0);
+    stream.set(pkt2, pkt1.length);
+
+    const parser = new MqttPacketParser();
+    const decoded = [];
+    for (let i = 0; i < stream.length; i += 7) {
+      decoded.push(...parser.push(stream.subarray(i, Math.min(stream.length, i + 7))));
+    }
+
+    assert(decoded.length === 2, `Expected 2 packets, got ${decoded.length}`);
+    assert(decoded[0].topic === 'nb1/topic-a', 'first topic matches');
+    assert(new TextDecoder().decode(decoded[0].payload) === 'hello', 'first payload matches');
+    assert(decoded[1].topic === 'nb1/topic-b', 'second topic matches');
+    assert(decoded[1].payload.length === 600 && decoded[1].payload[599] === (599 & 0xff), 'second 600B payload intact');
+  });
+
+  await test('Room crypto derives opaque topic hash and roundtrips encrypted payloads', async () => {
+    const a = await deriveRoomCrypto('math-secret-1234');
+    const b = await deriveRoomCrypto('math-other-5678');
+    assert(a.topicHash.length === 32, 'topicHash is 32 hex chars');
+    assert(a.topicHash !== b.topicHash, 'different rooms get different topic hashes');
+    assert(!a.topicHash.includes('math'), 'topicHash does not leak room name');
+
+    const original = { type: 'items', items: [{ id: 'x', content: '\\frac{a}{b}' }] };
+    const encoded = await encryptPayload(a.key, original);
+    const decoded = await decryptPayload(a.key, encoded);
+    assert(decoded && decoded.items[0].content === '\\frac{a}{b}', 'roundtrip payload matches');
+
+    if (a.key && b.key) {
+      // When Web Crypto AES-GCM is available, wrong room key must fail decryption
+      const wrong = await decryptPayload(b.key, encoded);
+      assert(wrong === null, 'wrong key rejected by AES-GCM');
+    }
   });
 
   return results;

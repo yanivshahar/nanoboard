@@ -12,7 +12,7 @@ import { createEraserTool } from './tools/eraserTool.js';
 import { createLatexTool } from './tools/latexTool.js';
 import { createSelectTool } from './tools/selectTool.js';
 import { createPanTool } from './tools/panTool.js';
-import { TrysteroTransport } from './sync/trysteroTransport.js';
+import { MqttRelayTransport } from './sync/mqttRelayTransport.js';
 import { BroadcastTransport } from './sync/broadcastTransport.js';
 import { CompositeTransport } from './sync/compositeTransport.js';
 import { SyncEngine } from './sync/syncEngine.js';
@@ -71,9 +71,9 @@ async function bootstrap() {
   }
   applyTheme(theme);
 
-  // 2. Sync & transport layer (Trystero P2P WebRTC + local BroadcastChannel)
+  // 2. Sync & transport layer (E2EE MQTT-over-WSS relay + local BroadcastChannel)
   const transport = new CompositeTransport([
-    new TrysteroTransport(),
+    new MqttRelayTransport(),
     new BroadcastTransport(),
   ]);
   const syncEngine = new SyncEngine({ transport, state, bus });

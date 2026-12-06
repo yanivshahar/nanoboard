@@ -128,6 +128,9 @@ export class SyncEngine {
     this.transport.onStatus((status) => {
       this.status = status;
       this.bus.emit('sync:status', { status });
+      if (status === 'online' && this.roomId) {
+        this._sendHello();
+      }
     });
 
     this.transport.onPeerJoin((peerId) => {
@@ -138,13 +141,7 @@ export class SyncEngine {
         name: this.clientName,
         color: this.clientColor,
       });
-      this.transport.sendToPeer(peerId, 'sync', {
-        type: 'snapshot',
-        clientId: this.clientId,
-        name: this.clientName,
-        color: this.clientColor,
-        items: this.state.getSnapshot(),
-      });
+      this._sendSnapshot(peerId);
     });
 
     this.transport.onPeerLeave((peerId) => {
@@ -181,23 +178,46 @@ export class SyncEngine {
       return;
     }
 
+    const isNewPeer = Boolean(cid && !this.peers.has(cid));
     if (cid) {
       this._touchPeer(cid, data.name, data.color, peerId);
     }
 
-    if (data.type === 'hello') {
-      // Reply with full state snapshot so late joiner converges immediately
+    if (data.type === 'hello' || (data.type === 'ping' && isNewPeer)) {
+      // Reply with full state snapshot (chunked) so late joiners or reconnected peers converge immediately
+      this._sendSnapshot(peerId);
+    } else if (data.type === 'snapshot' || data.type === 'items') {
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        this.state.applyRemoteItems(data.items, 'remote');
+      }
+    }
+  }
+
+  /**
+   * Send board snapshot in chunks of 25 items so large boards stay well under broker packet limits.
+   * @param {string} peerId
+   */
+  _sendSnapshot(peerId) {
+    const all = this.state.getSnapshot();
+    if (all.length === 0) {
       this.transport.sendToPeer(peerId, 'sync', {
         type: 'snapshot',
         clientId: this.clientId,
         name: this.clientName,
         color: this.clientColor,
-        items: this.state.getSnapshot(),
+        items: [],
       });
-    } else if (data.type === 'snapshot' || data.type === 'items') {
-      if (Array.isArray(data.items) && data.items.length > 0) {
-        this.state.applyRemoteItems(data.items, 'remote');
-      }
+      return;
+    }
+    const CHUNK = 25;
+    for (let i = 0; i < all.length; i += CHUNK) {
+      this.transport.sendToPeer(peerId, 'sync', {
+        type: 'snapshot',
+        clientId: this.clientId,
+        name: this.clientName,
+        color: this.clientColor,
+        items: all.slice(i, i + CHUNK),
+      });
     }
   }
 

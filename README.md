@@ -1,46 +1,48 @@
 # nanoboard
 
-A **100% static**, lightweight, collaborative math whiteboard & blackboard web app with live **KaTeX** rendering and room-based sessions — ready for **GitHub Pages** with zero build step.
+**Live app:** https://yanivshahar.github.io/nanoboard/
 
-## Features
+A lightweight, 100% static collaborative whiteboard and blackboard for scribbling math together in real time. No accounts, no backend to host, and no build step.
 
-- **Whiteboard ↔ Blackboard Toggle (`B`)** — Semantic color tokens (`ink`, `blue`, `red`, `green`, `amber`, `purple`) automatically invert and retune for crisp contrast on both light whiteboard and dark chalkboard surfaces.
-- **Type LaTeX Anywhere (`L` or `$`)** — Click/tap anywhere on the infinite canvas to open a live KaTeX preview editor. Math-first by default, with a 1-click toggle per box for mixed text + `$...$` / `$$...$$` math, plus a mobile-friendly quick-math symbol bar. Double-click/tap any equation to re-edit.
-- **Math-Scribble Drawing (`P`, `E`, `V`, `H`)** — Smooth High-DPI freehand ink with stylus pressure support, stroke/item eraser, select/move/scale, and per-user Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z`).
-- **Mobile & PC Native Ergonomics** — Unified Pointer Events, two-finger pinch-zoom & pan on touchscreens, scroll-zoom and `Space + drag` on desktop, and `visualViewport`-aware floating editor positioning.
-- **Room-Based Real-Time Collaboration** — Share `#room=<id>` links to collaborate live with remote cursors and real-time stroke/LaTeX syncing over serverless P2P WebRTC (`@trystero-p2p/nostr`) + local `BroadcastChannel` for instant multi-tab sync. Auto-saves per room to `localStorage` and supports `.nanoboard.json` export/import.
+## What it does
 
-## Running Locally
+- **Whiteboard and blackboard toggle (`B`):** Flip between a light whiteboard and a dark chalkboard at any time. Ink and accent colors automatically adjust so your equations stay easy to read on both.
+- **Type LaTeX anywhere (`L` or `$`):** Click or tap anywhere on the infinite canvas to drop an equation with instant KaTeX preview. It defaults to math mode so you can type `\frac{1}{2}` directly, with a one-click toggle per box for mixed text and `$...$` math, plus a quick-insert symbol bar for phones. Double-click or double-tap any equation to edit it.
+- **Simple math scribbling (`P`, `E`, `V`, `H`):** Smooth freehand drawing (with stylus pressure when available), whole-stroke eraser, select/move/resize, and per-user Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z`) that won't undo someone else's work.
+- **Works on phone and PC:** Two-finger pinch-zoom and pan on touchscreens, scroll-zoom and `Space + drag` on desktop.
+- **Room-based live collaboration:** Open a room link (`#room=...`) on your phone and computer or send it to a friend to draw and type math together. Boards also auto-save locally in your browser and can be exported/imported as `.nanoboard.json`.
 
-Because `nanoboard` uses zero-build native ES Modules, any static file server works:
+## Privacy and stack
+
+`nanoboard` has only one external dependency: **KaTeX** (loaded from jsDelivr with Subresource Integrity on its stylesheet).
+
+Real-time syncing uses a small zero-dependency WebSocket relay client (`src/sync/mqttRelayTransport.js`) connected to public MQTT-over-WSS brokers, paired with native `BroadcastChannel` for instant multi-tab sync. All messages are end-to-end encrypted in the browser with Web Crypto (`AES-GCM-256`) using a key derived from the room ID, and brokers only see a SHA-256 hash of the room name. Anyone who has the room link can join and read the board, so treat room links like unlisted invite links.
+
+## Running locally
+
+Any static file server works:
 
 ```bash
 cd nanoboard
 python -m http.server 8000
 ```
 
-Then open `http://localhost:8000` (and open a second tab with the same `#room=...` URL to watch real-time sync in action).
+Open `http://localhost:8000` in your browser, or run the unit tests at `http://localhost:8000/tests/test.html`.
 
-Run the browser unit tests at `http://localhost:8000/tests/test.html`.
+## Project structure
 
-## Deploying to GitHub Pages
-
-1. Push the `nanoboard` directory to a GitHub repository.
-2. Go to **Settings → Pages → Build and deployment** and select **Deploy from a branch** (`main` / root).
-3. All asset paths are relative (`./styles/...`, `./src/...`), so it works at both root domains and project subpaths (`https://<user>.github.io/nanoboard/`).
-
-## Architecture & Extending `nanoboard`
+The codebase is plain ES Modules split into small, independent pieces so new features are easy to drop in:
 
 ```text
 src/
-├── core/        # eventBus, viewport (infinite camera), state (LWW CRDT), history (per-user undo)
-├── model/       # types (JSDoc), palette (semantic theme colors), geometry & safe LaTeX renderer
-├── renderer/    # canvasRenderer (High-DPI 2D), latexOverlay (DOM KaTeX), cursorOverlay
-├── tools/       # toolRegistry + pluggable tools (pen, eraser, latex, select, pan)
-├── sync/        # BaseTransport, TrysteroTransport, BroadcastTransport, CompositeTransport, SyncEngine, storage
-└── ui/          # toolbar, roomBar, latexEditor, toast
+├── core/      # eventBus, viewport (pan/zoom), state (LWW sync store), history (per-user undo)
+├── model/     # JSDoc types, theme color palette, stroke geometry & safe LaTeX rendering
+├── renderer/  # High-DPI 2D canvas, KaTeX DOM overlay, remote cursors
+├── tools/     # toolRegistry + pen, eraser, latex, select, pan
+├── sync/      # BaseTransport, MqttRelayTransport, BroadcastTransport, crypto, SyncEngine, storage
+└── ui/        # toolbar, roomBar, latexEditor, toast
 ```
 
-- **Add a new tool:** Create `src/tools/myTool.js` returning `{ id, label, cursor, shortcut, onPointerDown, onPointerMove, onPointerUp, onCancel }` and register it in `src/main.js` via `tools.register(...)`.
-- **Add a new board item type** (e.g., shapes, sticky notes, graphs): Add its JSDoc type in `src/model/types.js`, validate it in `isValidBoardItem` (`src/sync/storage.js`), and render it in `canvasRenderer.js` or a new overlay. Sync, LWW conflict resolution, Undo/Redo, and JSON export/import work automatically.
-- **Swap the sync backend** (e.g., WebSockets, Supabase, Firebase): Subclass `BaseTransport` in `src/sync/` and pass it into `SyncEngine` in `src/main.js`.
+- **Add a tool:** Implement `{ id, label, cursor, shortcut, onPointerDown, onPointerMove, onPointerUp, onCancel }` in `src/tools/` and register it in `src/main.js`.
+- **Add a new item type:** Define it in `src/model/types.js`, validate it in `src/sync/storage.js`, and render it in `canvasRenderer.js` or a new overlay. Sync, undo/redo, and export/import pick it up automatically.
+- **Use your own backend:** Subclass `BaseTransport` in `src/sync/transport.js` and pass it into `SyncEngine` in `src/main.js`.
