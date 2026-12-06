@@ -1,11 +1,5 @@
 import { thinStrokePoints } from '../model/geometry.js';
-
-function makeId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return 's-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-}
+import { makeId, round2 } from '../core/id.js';
 
 /**
  * Lightweight math-scribble pen tool.
@@ -29,10 +23,6 @@ export function createPenTool(deps) {
   let draft = null;
   let lastBroadcast = 0;
 
-  function roundCoord(n) {
-    return Math.round(n * 100) / 100;
-  }
-
   function broadcastDraft(force = false) {
     const now = Date.now();
     if (!force && now - lastBroadcast < 65) return;
@@ -48,11 +38,11 @@ export function createPenTool(deps) {
 
     onPointerDown(ev) {
       draft = {
-        id: makeId(),
+        id: makeId('s'),
         type: 'stroke',
         color: deps.getColor(),
         size: deps.getSize(),
-        points: [[roundCoord(ev.wx), roundCoord(ev.wy), roundCoord(ev.pressure)]],
+        points: [[round2(ev.wx), round2(ev.wy), round2(ev.pressure)]],
         updatedAt: Date.now(),
         updatedBy: deps.getClientId(),
         deleted: false,
@@ -70,7 +60,7 @@ export function createPenTool(deps) {
       const dy = ev.wy - last[1];
       if (dx * dx + dy * dy < minStep * minStep) return;
 
-      pts.push([roundCoord(ev.wx), roundCoord(ev.wy), roundCoord(ev.pressure)]);
+      pts.push([round2(ev.wx), round2(ev.wy), round2(ev.pressure)]);
       deps.renderer.setLocalDraft(draft);
       broadcastDraft(false);
     },

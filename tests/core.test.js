@@ -2,19 +2,19 @@ import { createEventBus } from '../src/core/eventBus.js';
 import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js';
 import { BoardState, shouldAcceptItem } from '../src/core/state.js';
 import { HistoryManager } from '../src/core/history.js';
+import { createBoardActions } from '../src/core/actions.js';
 import {
   thinStrokePoints,
   hitTestStroke,
   translateStroke,
-  escapeHtml,
-  renderLatexContent,
 } from '../src/model/geometry.js';
+import { escapeHtml, renderLatexContent } from '../src/model/latex.js';
 import { resolveColor, resolveStrokeWidth } from '../src/model/palette.js';
 import {
   encodeRemainingLength,
   buildPublishPacket,
   MqttPacketParser,
-} from '../src/sync/mqttRelayTransport.js';
+} from '../src/sync/mqttCodec.js';
 import { deriveRoomCrypto, encryptPayload, decryptPayload } from '../src/sync/crypto.js';
 
 function assert(cond, msg) {
@@ -271,6 +271,62 @@ export async function runTests() {
       const wrong = await decryptPayload(b.key, encoded);
       assert(wrong === null, 'wrong key rejected by AES-GCM');
     }
+  });
+
+  await test('Viewport centers world (0,0) across desktop and mobile stage sizes', () => {
+    const vp = new Viewport();
+    vp.setStageSize(1000, 600, true);
+    const center = vp.worldToScreen(0, 0);
+    assertClose(center.x, 500, 1e-5, 'initial center x');
+    assertClose(center.y, 300, 1e-5, 'initial center y');
+
+    // Resizing window keeps world center anchored
+    vp.panBy(40, -20);
+    const worldCenterBefore = vp.screenToWorld(500, 300);
+    vp.setStageSize(400, 800, false);
+    const worldCenterAfter = vp.screenToWorld(200, 400);
+    assertClose(worldCenterBefore.x, worldCenterAfter.x, 1e-5, 'resize preserves center x');
+    assertClose(worldCenterBefore.y, worldCenterAfter.y, 1e-5, 'resize preserves center y');
+
+    // Reset re-centers (0, 0) in current stage
+    vp.reset();
+    const resetCenter = vp.worldToScreen(0, 0);
+    assertClose(resetCenter.x, 200, 1e-5, 'reset center x');
+    assertClose(resetCenter.y, 400, 1e-5, 'reset center y');
+  });
+
+  await test('BoardActions commit, recolor, duplicate, delete, and undo cleanly', () => {
+    const state = new BoardState();
+    const vp = new Viewport();
+    const history = new HistoryManager(state, () => 'me');
+    let selectedId = null;
+    const actions = createBoardActions({
+      state,
+      history,
+      viewport: vp,
+      getClientId: () => 'me',
+      getSelectedId: () => selectedId,
+      setSelectedId: (id) => {
+        selectedId = id;
+      },
+    });
+
+    const node = actions.commitLatex({ id: null, wx: 0, wy: 0, content: 'x^2', mode: 'math', color: 'ink' });
+    assert(node && state.getAllActive().length === 1, 'created latex node');
+
+    selectedId = node.id;
+    actions.recolorSelected('blue');
+    assert(state.get(node.id).color === 'blue', 'recolored selected');
+
+    const dup = actions.duplicateSelected();
+    assert(dup && dup.id !== node.id && state.getAllActive().length === 2, 'duplicated selected');
+    assert(selectedId === dup.id, 'selection moved to duplicate');
+
+    actions.deleteSelected();
+    assert(state.getAllActive().length === 1 && selectedId === null, 'deleted duplicate');
+
+    history.undo();
+    assert(state.getAllActive().length === 2, 'undo restored deleted duplicate');
   });
 
   return results;

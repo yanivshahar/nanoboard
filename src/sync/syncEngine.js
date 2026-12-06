@@ -1,12 +1,7 @@
+import { makeId } from '../core/id.js';
+
 const PEER_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777'];
 const PEER_TIMEOUT_MS = 25000;
-
-function makeClientId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return 'c-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-}
 
 /**
  * Coordinates LWW state synchronization, initial room handshake, live cursors,
@@ -25,7 +20,7 @@ export class SyncEngine {
     this.state = state;
     this.bus = bus;
 
-    this.clientId = makeClientId();
+    this.clientId = makeId('c');
     const shortCode = this.clientId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase();
     this.clientName = `Peer ${shortCode}`;
     this.clientColor = PEER_COLORS[shortCode.charCodeAt(0) % PEER_COLORS.length];

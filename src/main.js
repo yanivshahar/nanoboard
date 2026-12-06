@@ -1,8 +1,8 @@
 import { createEventBus } from './core/eventBus.js';
 import { Viewport } from './core/viewport.js';
-import { BoardState, cloneItem } from './core/state.js';
+import { BoardState } from './core/state.js';
 import { HistoryManager } from './core/history.js';
-import { translateStroke } from './model/geometry.js';
+import { createBoardActions } from './core/actions.js';
 import { CanvasRenderer } from './renderer/canvasRenderer.js';
 import { LatexOverlay } from './renderer/latexOverlay.js';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
@@ -31,13 +31,6 @@ import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js';
 import { LatexEditorUI } from './ui/latexEditor.js';
 import { showToast } from './ui/toast.js';
 
-function makeId(prefix = 'n') {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `${prefix}-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
-}
-
 async function bootstrap() {
   const stageEl = /** @type {HTMLElement} */ (document.getElementById('board-stage'));
   const canvasEl = /** @type {HTMLCanvasElement} */ (document.getElementById('board-canvas'));
@@ -49,11 +42,15 @@ async function bootstrap() {
   const latexEditorEl = /** @type {HTMLElement} */ (document.getElementById('latex-editor-root'));
   const modalRootEl = /** @type {HTMLElement} */ (document.getElementById('modal-root'));
 
-  // 1. Core services
+  // 1. Core services & centered viewport
   const bus = createEventBus();
   const viewport = new Viewport(bus);
-  const state = new BoardState(bus);
+  viewport.setStageSize(stageEl.clientWidth || window.innerWidth, stageEl.clientHeight || window.innerHeight, true);
+  new ResizeObserver(() => {
+    viewport.setStageSize(stageEl.clientWidth, stageEl.clientHeight, false);
+  }).observe(stageEl);
 
+  const state = new BoardState(bus);
   let theme = loadTheme();
   let showGrid = loadShowGrid();
   let katexLib = null;
@@ -80,9 +77,19 @@ async function bootstrap() {
   const getClientId = () => syncEngine.clientId;
   const history = new HistoryManager(state, getClientId, bus);
 
-  // 3. Renderers
+  // 3. Renderers & reusable board actions
   let tools = null;
   const getSelectedId = () => (tools ? tools.selectedId : null);
+  const setSelectedId = (id) => tools?.setSelectedId(id);
+
+  const actions = createBoardActions({
+    state,
+    history,
+    viewport,
+    getClientId,
+    getSelectedId,
+    setSelectedId,
+  });
 
   const canvasRenderer = new CanvasRenderer(canvasEl, {
     state,
@@ -107,46 +114,8 @@ async function bootstrap() {
     viewport,
     getTheme: () => theme,
     getKatex: () => katexLib,
-    onCommit({ id, wx, wy, content, mode, color }) {
-      if (id) {
-        const prev = state.get(id);
-        if (!prev) return;
-        const before = cloneItem(prev);
-        const after = state.upsertLocal(
-          { ...prev, content, mode, color, deleted: false },
-          getClientId()
-        );
-        history.push([before], [after]);
-      } else {
-        const created = state.upsertLocal(
-          {
-            id: makeId('tex'),
-            type: 'latex',
-            x: Math.round(wx * 100) / 100,
-            y: Math.round(wy * 100) / 100,
-            content,
-            mode,
-            color,
-            scale: 1,
-            deleted: false,
-          },
-          getClientId()
-        );
-        history.push([null], [created]);
-      }
-    },
-    onDelete(id) {
-      const prev = state.get(id);
-      if (!prev || prev.deleted) return;
-      const before = cloneItem(prev);
-      const deleted = state.deleteLocal(id, getClientId());
-      if (deleted) {
-        history.push([before], [deleted]);
-      }
-      if (tools && tools.selectedId === id) {
-        tools.setSelectedId(null);
-      }
-    },
+    onCommit: (payload) => actions.commitLatex(payload),
+    onDelete: (id) => actions.deleteItem(id),
   });
 
   function openExistingLatex(id) {
@@ -162,30 +131,16 @@ async function bootstrap() {
     });
   }
 
-  // 5. Room Bar UI (declared before ToolRegistry so modal state can be queried)
+  // 5. Tools
   let roomBar = null;
-
-  function deleteSelectedItem() {
-    if (!tools || !tools.selectedId) return;
-    const prev = state.get(tools.selectedId);
-    if (!prev || prev.deleted) return;
-    const before = cloneItem(prev);
-    const deleted = state.deleteLocal(prev.id, getClientId());
-    if (deleted) {
-      history.push([before], [deleted]);
-    }
-    tools.setSelectedId(null);
-  }
-
-  // 6. Pluggable Tool Registry
   tools = new ToolRegistry(stageEl, {
     bus,
     viewport,
     history,
     isModalOrEditorOpen: () => latexEditor.isOpen() || Boolean(roomBar?.isModalOpen()),
-    onOpenLatexNode: (id) => openExistingLatex(id),
+    onOpenLatexNode: openExistingLatex,
     onToggleTheme: () => applyTheme(theme === 'whiteboard' ? 'blackboard' : 'whiteboard'),
-    onDeleteSelected: deleteSelectedItem,
+    onDeleteSelected: () => actions.deleteSelected(),
     onCursorMove: (wx, wy) => syncEngine.sendCursor(wx, wy),
   });
 
@@ -201,33 +156,14 @@ async function bootstrap() {
       onDraftStroke: (stroke) => syncEngine.sendDraftStroke(stroke),
     })
   );
-
-  tools.register(
-    createEraserTool({
-      state,
-      history,
-      latexOverlay,
-      getClientId,
-      getScale: () => viewport.scale,
-    })
-  );
-
+  tools.register(createEraserTool({ state, history, latexOverlay, getClientId, getScale: () => viewport.scale }));
   tools.register(
     createLatexTool({
-      onOpenNew: (wx, wy) => {
-        latexEditor.open({
-          id: null,
-          wx,
-          wy,
-          content: '',
-          mode: 'math',
-          color: tools.activeColor,
-        });
-      },
-      onOpenExisting: (id) => openExistingLatex(id),
+      onOpenNew: (wx, wy) =>
+        latexEditor.open({ id: null, wx, wy, content: '', mode: 'math', color: tools.activeColor }),
+      onOpenExisting: openExistingLatex,
     })
   );
-
   tools.register(
     createSelectTool({
       state,
@@ -236,20 +172,13 @@ async function bootstrap() {
       getClientId,
       getScale: () => viewport.scale,
       getSelectedId,
-      setSelectedId: (id) => tools.setSelectedId(id),
+      setSelectedId,
     })
   );
-
-  tools.register(
-    createPanTool({
-      viewport,
-      stageEl,
-    })
-  );
-
+  tools.register(createPanTool({ viewport, stageEl }));
   tools.setActiveTool('pen');
 
-  // 7. Toolbar & Selection Bar UI
+  // 6. Toolbar & Room Bar UI
   new ToolbarUI(toolbarEl, selectionBarEl, {
     bus,
     tools,
@@ -261,40 +190,16 @@ async function bootstrap() {
     onEditSelected: () => {
       if (tools.selectedId) openExistingLatex(tools.selectedId);
     },
-    onDuplicateSelected: () => {
-      if (!tools.selectedId) return;
-      const src = state.get(tools.selectedId);
-      if (!src || src.deleted) return;
-      const offset = 24 / viewport.scale;
-      let dup;
-      if (src.type === 'latex') {
-        dup = { ...cloneItem(src), id: makeId('tex'), x: src.x + offset, y: src.y + offset };
-      } else {
-        dup = { ...cloneItem(src), id: makeId('s'), points: translateStroke(src, offset, offset) };
-      }
-      const saved = state.upsertLocal(dup, getClientId());
-      history.push([null], [saved]);
-      tools.setSelectedId(saved.id);
-    },
-    onDeleteSelected: deleteSelectedItem,
-    onRecolorSelected: (color) => {
-      if (!tools.selectedId) return;
-      const prev = state.get(tools.selectedId);
-      if (!prev || prev.deleted || prev.color === color) return;
-      const before = cloneItem(prev);
-      const after = state.upsertLocal({ ...prev, color }, getClientId());
-      history.push([before], [after]);
-    },
+    onDuplicateSelected: () => actions.duplicateSelected(),
+    onDeleteSelected: () => actions.deleteSelected(),
+    onRecolorSelected: (color) => actions.recolorSelected(color),
   });
 
-  // 8. Room switching & persistence
   let saveTimer = null;
   function scheduleSave() {
     if (!currentRoomId) return;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      saveRoomSnapshot(currentRoomId, state);
-    }, 350);
+    saveTimer = setTimeout(() => saveRoomSnapshot(currentRoomId, state), 350);
   }
 
   async function enterRoom(roomId, updateHash = true) {
@@ -313,10 +218,8 @@ async function bootstrap() {
       }
     }
 
-    const saved = loadRoomSnapshot(roomId);
-    state.resetForRoom(saved);
+    state.resetForRoom(loadRoomSnapshot(roomId));
     bus.emit('room:change', { roomId });
-
     await syncEngine.joinRoom(roomId);
   }
 
@@ -335,17 +238,8 @@ async function bootstrap() {
     onImportJson: async (file) => {
       try {
         const items = await importBoardJson(file);
-        if (items.length === 0) {
-          showToast('No items found in file');
-          return;
-        }
-        const before = items.map((i) => {
-          const ex = state.get(i.id);
-          return ex ? cloneItem(ex) : null;
-        });
-        const saved = state.upsertManyLocal(items, getClientId());
-        history.push(before, saved);
-        showToast(`Imported ${saved.length} item${saved.length === 1 ? '' : 's'}`);
+        const saved = actions.importItems(items);
+        showToast(saved.length ? `Imported ${saved.length} item${saved.length === 1 ? '' : 's'}` : 'No items found in file');
       } catch (err) {
         showToast(err?.message || 'Failed to import JSON');
       }
@@ -356,40 +250,29 @@ async function bootstrap() {
       canvasRenderer.markStaticDirty();
     },
     onClearBoard: () => {
-      const { before, after } = state.clearLocal(getClientId());
-      if (after.length > 0) {
-        history.push(before, after);
-        tools.setSelectedId(null);
-        showToast('Board cleared');
-      }
+      if (actions.clearBoard() > 0) showToast('Board cleared');
     },
   });
 
-  // 9. Reactive wiring across subsystems
+  // 7. Reactive wiring across subsystems
   bus.on('viewport:change', () => {
     canvasRenderer.markStaticDirty();
     latexOverlay.syncViewport();
     cursorOverlay.syncViewport();
   });
-
   bus.on('state:change', ({ source }) => {
     canvasRenderer.markStaticDirty();
     latexOverlay.syncAll(false);
-    if (source !== 'storage') {
-      scheduleSave();
-    }
+    if (source !== 'storage') scheduleSave();
   });
-
   bus.on('theme:change', () => {
     canvasRenderer.markStaticDirty();
     latexOverlay.syncStyles();
   });
-
   bus.on('selection:change', () => {
     canvasRenderer.markStaticDirty();
     latexOverlay.syncStyles();
   });
-
   bus.on('remote:cursor', (info) => cursorOverlay.updateCursor(info));
   bus.on('remote:draft', ({ clientId, stroke }) => canvasRenderer.setRemoteDraft(clientId, stroke));
   bus.on('peer:leave', ({ clientId }) => {
@@ -399,12 +282,10 @@ async function bootstrap() {
 
   window.addEventListener('hashchange', () => {
     const hashRoom = getRoomIdFromHash();
-    if (hashRoom && hashRoom !== currentRoomId) {
-      enterRoom(hashRoom, false);
-    }
+    if (hashRoom && hashRoom !== currentRoomId) enterRoom(hashRoom, false);
   });
 
-  // 10. Load KaTeX asynchronously so the board is interactive immediately
+  // 8. Load KaTeX asynchronously and enter initial room
   import('katex')
     .then((mod) => {
       katexLib = mod.default || mod;
@@ -415,9 +296,7 @@ async function bootstrap() {
       showToast('KaTeX offline — math renders as raw LaTeX');
     });
 
-  // 11. Join initial room from URL hash or create one
-  const initialRoom = getRoomIdFromHash() || generateRoomId();
-  await enterRoom(initialRoom, true);
+  await enterRoom(getRoomIdFromHash() || generateRoomId(), true);
 }
 
 bootstrap();

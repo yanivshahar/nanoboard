@@ -1,5 +1,5 @@
 import { PALETTE_KEYS, PALETTE_LABELS, resolveColor } from '../model/palette.js';
-import { renderLatexContent } from '../model/geometry.js';
+import { renderLatexContent } from '../model/latex.js';
 
 /** Quick-insert math snippets for fast typing on mobile & PC. */
 const QUICK_SNIPPETS = [

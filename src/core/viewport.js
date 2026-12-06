@@ -3,6 +3,7 @@ export const MAX_SCALE = 6;
 
 /**
  * Infinite 2D canvas camera handling world <-> screen transforms, pan, and focal-point zoom.
+ * Centers world origin (0, 0) at the middle of the stage so desktop and mobile open on the same area.
  */
 export class Viewport {
   /**
@@ -13,6 +14,33 @@ export class Viewport {
     this.x = 0;
     this.y = 0;
     this.scale = 1;
+    this.stageWidth = 0;
+    this.stageHeight = 0;
+  }
+
+  /**
+   * Update stage dimensions. On initial load (`recenter = true`), places world (0, 0) at screen center.
+   * On subsequent resizes (e.g. window resize or phone rotation), keeps the current world center fixed.
+   * @param {number} width
+   * @param {number} height
+   * @param {boolean} [recenter=false]
+   */
+  setStageSize(width, height, recenter = false) {
+    if (width <= 0 || height <= 0) return;
+    if (recenter || (this.stageWidth === 0 && this.stageHeight === 0)) {
+      this.stageWidth = width;
+      this.stageHeight = height;
+      this.x = width / 2;
+      this.y = height / 2;
+      this._notify();
+      return;
+    }
+    if (width === this.stageWidth && height === this.stageHeight) return;
+    this.x += (width - this.stageWidth) / 2;
+    this.y += (height - this.stageHeight) / 2;
+    this.stageWidth = width;
+    this.stageHeight = height;
+    this._notify();
   }
 
   /**
@@ -70,12 +98,12 @@ export class Viewport {
   }
 
   /**
-   * Reset camera to origin and 100% zoom.
+   * Reset camera to 100% zoom centered on world (0, 0).
    */
   reset() {
-    this.x = 0;
-    this.y = 0;
     this.scale = 1;
+    this.x = this.stageWidth / 2;
+    this.y = this.stageHeight / 2;
     this._notify();
   }
 

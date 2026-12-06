@@ -1,48 +1,31 @@
 # nanoboard
 
-**Live app:** https://yanivshahar.github.io/nanoboard/
+Open it here: https://yanivshahar.github.io/nanoboard/
 
-A lightweight, 100% static collaborative whiteboard and blackboard for scribbling math together in real time. No accounts, no backend to host, and no build step.
+A quick shared whiteboard for scribbling math and typing LaTeX with someone else, right in the browser. No accounts, no setup, and it works on both phone and laptop.
 
-## What it does
+Open a room link on two devices (or send it to a friend) and draw or type together. Flip between a whiteboard and a blackboard with `B`, tap anywhere with `L` (or `$`) to type LaTeX with live KaTeX preview, and switch a box to `Text + $` when you want normal notes mixed with inline math. Double-tap any equation to edit it, or use two fingers on mobile / scroll on desktop to pan and zoom around.
 
-- **Whiteboard and blackboard toggle (`B`):** Flip between a light whiteboard and a dark chalkboard at any time. Ink and accent colors automatically adjust so your equations stay easy to read on both.
-- **Type LaTeX anywhere (`L` or `$`):** Click or tap anywhere on the infinite canvas to drop an equation with instant KaTeX preview. It defaults to math mode so you can type `\frac{1}{2}` directly, with a one-click toggle per box for mixed text and `$...$` math, plus a quick-insert symbol bar for phones. Double-click or double-tap any equation to edit it.
-- **Simple math scribbling (`P`, `E`, `V`, `H`):** Smooth freehand drawing (with stylus pressure when available), whole-stroke eraser, select/move/resize, and per-user Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z`) that won't undo someone else's work.
-- **Works on phone and PC:** Two-finger pinch-zoom and pan on touchscreens, scroll-zoom and `Space + drag` on desktop.
-- **Room-based live collaboration:** Open a room link (`#room=...`) on your phone and computer or send it to a friend to draw and type math together. Boards also auto-save locally in your browser and can be exported/imported as `.nanoboard.json`.
+There's no backend server behind this. Rooms sync through public WebSocket relays with end-to-end encryption derived from the room link, and your board auto-saves locally in the browser (you can also export/import `.nanoboard.json` from the menu). Treat a room link like a private invite link — anyone who has it can join.
 
-## Privacy and stack
+## Running and hacking on it
 
-`nanoboard` has only one external dependency: **KaTeX** (loaded from jsDelivr with Subresource Integrity on its stylesheet).
-
-Real-time syncing uses a small zero-dependency WebSocket relay client (`src/sync/mqttRelayTransport.js`) connected to public MQTT-over-WSS brokers, paired with native `BroadcastChannel` for instant multi-tab sync. All messages are end-to-end encrypted in the browser with Web Crypto (`AES-GCM-256`) using a key derived from the room ID, and brokers only see a SHA-256 hash of the room name. Anyone who has the room link can join and read the board, so treat room links like unlisted invite links.
-
-## Running locally
-
-Any static file server works:
+It's plain HTML, CSS, and ES modules (KaTeX is the only external library), so any static server works:
 
 ```bash
-cd nanoboard
 python -m http.server 8000
 ```
 
-Open `http://localhost:8000` in your browser, or run the unit tests at `http://localhost:8000/tests/test.html`.
-
-## Project structure
-
-The codebase is plain ES Modules split into small, independent pieces so new features are easy to drop in:
+Visit `http://localhost:8000` for the board, or `http://localhost:8000/tests/test.html` for the unit tests.
 
 ```text
 src/
-├── core/      # eventBus, viewport (pan/zoom), state (LWW sync store), history (per-user undo)
-├── model/     # JSDoc types, theme color palette, stroke geometry & safe LaTeX rendering
-├── renderer/  # High-DPI 2D canvas, KaTeX DOM overlay, remote cursors
+├── core/      # eventBus, viewport, state, history, actions, id
+├── model/     # JSDoc types, color palette, stroke geometry, LaTeX renderer
+├── renderer/  # 2D canvas, KaTeX DOM overlay, remote cursors
 ├── tools/     # toolRegistry + pen, eraser, latex, select, pan
-├── sync/      # BaseTransport, MqttRelayTransport, BroadcastTransport, crypto, SyncEngine, storage
-└── ui/        # toolbar, roomBar, latexEditor, toast
+├── sync/      # transport interface, encrypted MQTT relay, BroadcastChannel, storage
+└── ui/        # toolbar, room bar, floating LaTeX editor, toasts
 ```
 
-- **Add a tool:** Implement `{ id, label, cursor, shortcut, onPointerDown, onPointerMove, onPointerUp, onCancel }` in `src/tools/` and register it in `src/main.js`.
-- **Add a new item type:** Define it in `src/model/types.js`, validate it in `src/sync/storage.js`, and render it in `canvasRenderer.js` or a new overlay. Sync, undo/redo, and export/import pick it up automatically.
-- **Use your own backend:** Subclass `BaseTransport` in `src/sync/transport.js` and pass it into `SyncEngine` in `src/main.js`.
+Adding a new tool is one file in `src/tools/` registered in `src/main.js`. If you ever want to replace the public relays with your own backend, subclass `BaseTransport` in `src/sync/transport.js` and swap it into `src/main.js`.
