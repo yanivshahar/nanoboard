@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>nanoboard — Core Tests</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 16px; background: #fafaf9; color: #18181b; }
+    h1 { font-size: 20px; }
+    .pass { color: #16a34a; }
+    .fail { color: #dc2626; font-weight: 600; }
+    li { margin: 8px 0; line-height: 1.4; }
+    pre { background: #f4f4f5; padding: 8px; border-radius: 6px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>nanoboard Core Unit Tests</h1>
+  <p id="summary">Running…</p>
+  <ul id="list"></ul>
+  <script type="module">
+    import { runTests } from './core.test.js';
+    const results = await runTests();
+    const passed = results.filter((r) => r.pass).length;
+    document.getElementById('summary').textContent = `${passed} / ${results.length} tests passed`;
+    const list = document.getElementById('list');
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.pass ? 'pass' : 'fail';
+      li.textContent = `${r.pass ? 'PASS' : 'FAIL'} — ${r.name}`;
+      if (!r.pass && r.error) {
+        const pre = document.createElement('pre');
+        pre.textContent = r.error;
+        li.appendChild(pre);
+      }
+      list.appendChild(li);
+    }
+  </script>
+</body>
+</html>

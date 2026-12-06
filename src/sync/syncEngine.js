@@ -1,0 +1,284 @@
+const PEER_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777'];
+const PEER_TIMEOUT_MS = 25000;
+
+function makeClientId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'c-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+}
+
+/**
+ * Coordinates LWW state synchronization, initial room handshake, live cursors,
+ * live draft strokes, and peer presence over any Transport implementation.
+ */
+export class SyncEngine {
+  /**
+   * @param {{
+   *   transport: import('./transport.js').BaseTransport,
+   *   state: import('../core/state.js').BoardState,
+   *   bus: ReturnType<import('../core/eventBus.js').createEventBus>,
+   * }} deps
+   */
+  constructor({ transport, state, bus }) {
+    this.transport = transport;
+    this.state = state;
+    this.bus = bus;
+
+    this.clientId = makeClientId();
+    const shortCode = this.clientId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase();
+    this.clientName = `Peer ${shortCode}`;
+    this.clientColor = PEER_COLORS[shortCode.charCodeAt(0) % PEER_COLORS.length];
+
+    this.roomId = '';
+    this.status = /** @type {'offline' | 'connecting' | 'online'} */ ('offline');
+
+    /** @type {Map<string, { clientId: string, name: string, color: string, peerIds: Set<string>, lastSeen: number }>} */
+    this.peers = new Map();
+
+    this._lastCursorSent = 0;
+    this._heartbeatTimer = null;
+
+    this._bindTransport();
+    this._bindState();
+
+    window.addEventListener('beforeunload', () => {
+      this._sendBye();
+    });
+  }
+
+  /** @param {string} roomId */
+  async joinRoom(roomId) {
+    if (this.roomId) {
+      this._sendBye();
+    }
+    this.peers.clear();
+    this._emitPeers();
+
+    this.roomId = roomId;
+    await this.transport.connect(roomId);
+    this._sendHello();
+
+    if (this._heartbeatTimer) clearInterval(this._heartbeatTimer);
+    this._heartbeatTimer = setInterval(() => {
+      this._prunePeers();
+      this.transport.broadcast('sync', {
+        type: 'ping',
+        clientId: this.clientId,
+        name: this.clientName,
+        color: this.clientColor,
+      });
+    }, 8000);
+  }
+
+  disconnect() {
+    if (this._heartbeatTimer) {
+      clearInterval(this._heartbeatTimer);
+      this._heartbeatTimer = null;
+    }
+    this._sendBye();
+    this.transport.disconnect();
+    this.peers.clear();
+    this._emitPeers();
+  }
+
+  /**
+   * Broadcast throttled cursor coordinates in world space.
+   * @param {number} wx
+   * @param {number} wy
+   */
+  sendCursor(wx, wy) {
+    const now = Date.now();
+    if (now - this._lastCursorSent < 45) return;
+    this._lastCursorSent = now;
+    this.transport.broadcast('ephem', {
+      type: 'cursor',
+      clientId: this.clientId,
+      name: this.clientName,
+      color: this.clientColor,
+      wx: Math.round(wx * 10) / 10,
+      wy: Math.round(wy * 10) / 10,
+    });
+  }
+
+  /**
+   * Broadcast an in-progress stroke draft (or null when finished/cancelled).
+   * @param {import('../model/types.js').StrokeItem | null} stroke
+   */
+  sendDraftStroke(stroke) {
+    this.transport.broadcast('ephem', {
+      type: 'draft',
+      clientId: this.clientId,
+      stroke,
+    });
+  }
+
+  _bindState() {
+    this.bus.on('state:change', ({ source, items }) => {
+      if (source !== 'local' || !items || items.length === 0) return;
+      this.transport.broadcast('sync', {
+        type: 'items',
+        clientId: this.clientId,
+        items,
+      });
+    });
+  }
+
+  _bindTransport() {
+    this.transport.onStatus((status) => {
+      this.status = status;
+      this.bus.emit('sync:status', { status });
+    });
+
+    this.transport.onPeerJoin((peerId) => {
+      // Introduce ourselves and share our snapshot directly with the newly joined peer
+      this.transport.sendToPeer(peerId, 'sync', {
+        type: 'hello',
+        clientId: this.clientId,
+        name: this.clientName,
+        color: this.clientColor,
+      });
+      this.transport.sendToPeer(peerId, 'sync', {
+        type: 'snapshot',
+        clientId: this.clientId,
+        name: this.clientName,
+        color: this.clientColor,
+        items: this.state.getSnapshot(),
+      });
+    });
+
+    this.transport.onPeerLeave((peerId) => {
+      let changed = false;
+      for (const [cid, info] of this.peers.entries()) {
+        if (info.peerIds.delete(peerId) && info.peerIds.size === 0) {
+          this.peers.delete(cid);
+          this.bus.emit('peer:leave', { clientId: cid });
+          changed = true;
+        }
+      }
+      if (changed) this._emitPeers();
+    });
+
+    this.transport.onMessage((channel, data, peerId) => {
+      if (!data || typeof data !== 'object') return;
+      if (data.clientId === this.clientId) return;
+
+      if (channel === 'sync') {
+        this._handleSyncMessage(data, peerId);
+      } else if (channel === 'ephem') {
+        this._handleEphemMessage(data, peerId);
+      }
+    });
+  }
+
+  _handleSyncMessage(data, peerId) {
+    const cid = data.clientId;
+    if (data.type === 'bye' && cid) {
+      if (this.peers.delete(cid)) {
+        this.bus.emit('peer:leave', { clientId: cid });
+        this._emitPeers();
+      }
+      return;
+    }
+
+    if (cid) {
+      this._touchPeer(cid, data.name, data.color, peerId);
+    }
+
+    if (data.type === 'hello') {
+      // Reply with full state snapshot so late joiner converges immediately
+      this.transport.sendToPeer(peerId, 'sync', {
+        type: 'snapshot',
+        clientId: this.clientId,
+        name: this.clientName,
+        color: this.clientColor,
+        items: this.state.getSnapshot(),
+      });
+    } else if (data.type === 'snapshot' || data.type === 'items') {
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        this.state.applyRemoteItems(data.items, 'remote');
+      }
+    }
+  }
+
+  _handleEphemMessage(data, peerId) {
+    if (data.clientId) {
+      this._touchPeer(data.clientId, data.name, data.color, peerId);
+    }
+    if (data.type === 'cursor') {
+      this.bus.emit('remote:cursor', {
+        clientId: data.clientId,
+        name: data.name || 'Peer',
+        color: data.color || '#2563eb',
+        wx: data.wx,
+        wy: data.wy,
+      });
+    } else if (data.type === 'draft') {
+      this.bus.emit('remote:draft', {
+        clientId: data.clientId,
+        stroke: data.stroke || null,
+      });
+    }
+  }
+
+  _touchPeer(clientId, name, color, peerId) {
+    const existing = this.peers.get(clientId);
+    if (!existing) {
+      this.peers.set(clientId, {
+        clientId,
+        name: name || 'Peer',
+        color: color || '#2563eb',
+        peerIds: new Set(peerId ? [peerId] : []),
+        lastSeen: Date.now(),
+      });
+      this._emitPeers();
+    } else {
+      existing.lastSeen = Date.now();
+      if (name) existing.name = name;
+      if (color) existing.color = color;
+      if (peerId) existing.peerIds.add(peerId);
+    }
+  }
+
+  _prunePeers() {
+    const now = Date.now();
+    let changed = false;
+    for (const [cid, info] of this.peers.entries()) {
+      if (now - info.lastSeen > PEER_TIMEOUT_MS) {
+        this.peers.delete(cid);
+        this.bus.emit('peer:leave', { clientId: cid });
+        changed = true;
+      }
+    }
+    if (changed) this._emitPeers();
+  }
+
+  _sendHello() {
+    this.transport.broadcast('sync', {
+      type: 'hello',
+      clientId: this.clientId,
+      name: this.clientName,
+      color: this.clientColor,
+    });
+  }
+
+  _sendBye() {
+    if (!this.roomId) return;
+    this.transport.broadcast('sync', {
+      type: 'bye',
+      clientId: this.clientId,
+    });
+  }
+
+  _emitPeers() {
+    this.bus.emit('peers:change', {
+      count: this.peers.size + 1, // include self
+      remoteCount: this.peers.size,
+      peers: Array.from(this.peers.values()).map(({ clientId, name, color }) => ({
+        clientId,
+        name,
+        color,
+      })),
+    });
+  }
+}
