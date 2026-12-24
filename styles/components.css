@@ -577,6 +577,29 @@
   font-size: 13px;
 }
 
+/* GitHub Corner Link */
+.github-corner-btn {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--ink-muted);
+  text-decoration: none;
+  transition: color var(--transition-fast), background-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.github-corner-btn:hover {
+  color: var(--ink-primary);
+  transform: scale(1.06);
+}
+
 /* Toast */
 .toast {
   padding: 8px 14px;

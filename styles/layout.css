@@ -166,6 +166,11 @@ body {
   -webkit-backdrop-filter: blur(4px);
 }
 
+#github-link {
+  bottom: calc(14px + var(--safe-bottom));
+  right: calc(14px + var(--safe-right));
+}
+
 #toast-root {
   position: fixed;
   bottom: calc(82px + var(--safe-bottom));
@@ -182,6 +187,7 @@ body {
 @media (max-width: 720px), (hover: none) {
   #toolbar,
   #selection-bar,
+  #github-link,
   .ui-pill {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -201,6 +207,11 @@ body {
     padding: 5px 6px;
     border-radius: var(--radius-md);
     gap: 2px;
+  }
+
+  #github-link {
+    bottom: calc(62px + var(--safe-bottom));
+    right: calc(10px + var(--safe-right));
   }
 
   #selection-bar {
