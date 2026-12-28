@@ -317,7 +317,8 @@ export class RoomBarUI {
       <div class="modal-card">
         <h2>Shortcuts &amp; Gestures</h2>
         <div class="shortcuts-grid">
-          <span>Pen / Eraser / LaTeX / Select / Pan</span><span class="kbd-hint">P / E / L / V / H</span>
+          <span>Pen / Math Ink / Eraser / LaTeX / Select / Pan</span><span class="kbd-hint">P / M / E / L / V / H</span>
+          <span>Place / Clear active Math Ink</span><span class="kbd-hint">Enter / Esc</span>
           <span>Toggle Whiteboard / Blackboard</span><span class="kbd-hint">B</span>
           <span>Undo / Redo</span><span class="kbd-hint">Ctrl+Z / Ctrl+Shift+Z</span>
           <span>Edit existing LaTeX</span><span class="kbd-hint">Double-click / tap</span>

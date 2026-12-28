@@ -2,6 +2,7 @@ import { PALETTE_KEYS, PALETTE_LABELS, STROKE_SIZE_KEYS, resolveColor } from '..
 
 const TOOL_ICONS = {
   pen: `<svg viewBox="0 0 24 24"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
+  mathink: `<svg viewBox="0 0 24 24"><path d="M15 4a2.4 2.4 0 1 1 3.4 3.4L7.5 18.3 3 20l1.7-4.5Z"/><path d="M18 14v5"/><path d="M15.5 16.5h5"/></svg>`,
   eraser: `<svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>`,
   latex: `<svg viewBox="0 0 24 24"><path d="M18 4H6l7 8-7 8h12"/></svg>`,
   select: `<svg viewBox="0 0 24 24"><path d="m4 4 7 17 2.5-6.5L20 12Z"/></svg>`,

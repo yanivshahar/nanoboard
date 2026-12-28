@@ -8,6 +8,7 @@ import { LatexOverlay } from './renderer/latexOverlay.js';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
 import { ToolRegistry } from './tools/toolRegistry.js';
 import { createPenTool } from './tools/penTool.js';
+import { createMathInkTool } from './tools/mathInkTool.js';
 import { createEraserTool } from './tools/eraserTool.js';
 import { createLatexTool } from './tools/latexTool.js';
 import { createSelectTool } from './tools/selectTool.js';
@@ -40,6 +41,7 @@ async function bootstrap() {
   const toolbarEl = /** @type {HTMLElement} */ (document.getElementById('toolbar'));
   const selectionBarEl = /** @type {HTMLElement} */ (document.getElementById('selection-bar'));
   const latexEditorEl = /** @type {HTMLElement} */ (document.getElementById('latex-editor-root'));
+  const mathInkStripEl = /** @type {HTMLElement} */ (document.getElementById('math-ink-strip'));
   const modalRootEl = /** @type {HTMLElement} */ (document.getElementById('modal-root'));
 
   // 1. Core services & centered viewport
@@ -156,6 +158,21 @@ async function bootstrap() {
       onDraftStroke: (stroke) => syncEngine.sendDraftStroke(stroke),
     })
   );
+  const mathInkTool = createMathInkTool({
+    stripRootEl: mathInkStripEl,
+    viewport,
+    renderer: canvasRenderer,
+    getTheme: () => theme,
+    getColor: () => tools.activeColor,
+    getSize: () => tools.activeSize,
+    getKatex: () => katexLib,
+    getClientId,
+    onCommitLatex: (payload) => actions.commitLatex(payload),
+    onOpenLatexEditor: (payload) => latexEditor.open(payload),
+    onLatexDraft: (draft) => syncEngine.sendLatexDraft(draft),
+    onToast: (msg) => showToast(msg),
+  });
+  tools.register(mathInkTool);
   tools.register(createEraserTool({ state, history, latexOverlay, getClientId, getScale: () => viewport.scale }));
   tools.register(
     createLatexTool({
@@ -205,9 +222,11 @@ async function bootstrap() {
   async function enterRoom(roomId, updateHash = true) {
     if (!roomId || roomId === currentRoomId) return;
     latexEditor.close();
+    mathInkTool.clearSession();
     tools.setSelectedId(null);
     cursorOverlay.clear();
     canvasRenderer.clearRemoteDrafts();
+    latexOverlay.clearRemoteDrafts();
     history.clear();
 
     currentRoomId = roomId;
@@ -259,6 +278,7 @@ async function bootstrap() {
     canvasRenderer.markStaticDirty();
     latexOverlay.syncViewport();
     cursorOverlay.syncViewport();
+    mathInkTool.syncViewport();
   });
   bus.on('state:change', ({ source }) => {
     canvasRenderer.markStaticDirty();
@@ -268,6 +288,10 @@ async function bootstrap() {
   bus.on('theme:change', () => {
     canvasRenderer.markStaticDirty();
     latexOverlay.syncStyles();
+    mathInkTool.syncStyle();
+  });
+  bus.on('style:change', () => {
+    mathInkTool.syncStyle();
   });
   bus.on('selection:change', () => {
     canvasRenderer.markStaticDirty();
@@ -275,9 +299,11 @@ async function bootstrap() {
   });
   bus.on('remote:cursor', (info) => cursorOverlay.updateCursor(info));
   bus.on('remote:draft', ({ clientId, stroke }) => canvasRenderer.setRemoteDraft(clientId, stroke));
+  bus.on('remote:latexDraft', ({ clientId, draft }) => latexOverlay.setRemoteDraft(clientId, draft));
   bus.on('peer:leave', ({ clientId }) => {
     cursorOverlay.removeCursor(clientId);
     canvasRenderer.setRemoteDraft(clientId, null);
+    latexOverlay.setRemoteDraft(clientId, null);
   });
 
   window.addEventListener('hashchange', () => {
@@ -290,6 +316,7 @@ async function bootstrap() {
     .then((mod) => {
       katexLib = mod.default || mod;
       latexOverlay.syncAll(true);
+      mathInkTool.syncStyle();
     })
     .catch((err) => {
       console.warn('[nanoboard] KaTeX failed to load:', err);

@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { strokesToFeatures } from '../src/ink/features.js';
+import { parseNbinBundle, runInference } from '../src/ink/runtime.js';
+import { ctcGreedyDecode, ctcPrefixBeamSearch, decodeTokenIds } from '../src/ink/decoder.js';
+import { sanitizeLiveLatex, detectScribbleErase } from '../src/ink/mathAst.js';
+
+const ASSETS_DIR = path.resolve('src/ink/assets');
+const VECTOR_CANDIDATES = [
+  path.resolve('../nanoboard-ink/exports/v1_human_ft/test_vectors.json'),
+  path.resolve('src/ink/assets/test_vectors.json'),
+];
+
+function findVectorsPath() {
+  for (const p of VECTOR_CANDIDATES) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+test('JS features + runtime match PyTorch NBIN dequantized logits (< 1e-4)', () => {
+  assert.ok(fs.existsSync(path.join(ASSETS_DIR, 'model.bin')), 'Expected src/ink/assets/model.bin');
+  assert.ok(fs.existsSync(path.join(ASSETS_DIR, 'manifest.json')), 'Expected src/ink/assets/manifest.json');
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, 'manifest.json'), 'utf8'));
+  const rawBuf = fs.readFileSync(path.join(ASSETS_DIR, 'model.bin'));
+  const arrayBuffer = rawBuf.buffer.slice(rawBuf.byteOffset, rawBuf.byteOffset + rawBuf.byteLength);
+
+  const tLoad0 = performance.now();
+  const model = parseNbinBundle(arrayBuffer, manifest);
+  const loadMs = performance.now() - tLoad0;
+
+  const vecPath = findVectorsPath();
+  if (!vecPath) {
+    // Even without sibling nanoboard-ink test_vectors.json, verify forward pass runs cleanly
+    const { data, length } = strokesToFeatures([[[0, 0], [30, 0]], [[0, 10], [30, 10]]], manifest.features);
+    const { logits, tOut, vocabSize } = runInference(model, data, length);
+    assert.ok(tOut > 0 && logits.length === tOut * vocabSize);
+    return;
+  }
+
+  const vectors = JSON.parse(fs.readFileSync(vecPath, 'utf8')).vectors;
+
+  let overallMaxFeatDiff = 0;
+  let overallMaxLogitDiff = 0;
+
+  for (const vec of vectors) {
+    // 1. Verify exact feature extraction parity from raw_strokes
+    const { data: feats, length } = strokesToFeatures(vec.raw_strokes, manifest.features);
+    assert.equal(length, vec.features.length, `Feature length mismatch for ${vec.name}`);
+
+    let maxFeatDiff = 0;
+    for (let t = 0; t < length; t++) {
+      for (let c = 0; c < 8; c++) {
+        const d = Math.abs(feats[t * 8 + c] - vec.features[t][c]);
+        if (d > maxFeatDiff) maxFeatDiff = d;
+      }
+    }
+    overallMaxFeatDiff = Math.max(overallMaxFeatDiff, maxFeatDiff);
+    assert.ok(maxFeatDiff < 1e-4, `Feature diff ${maxFeatDiff} >= 1e-4 on ${vec.name}`);
+
+    // 2. Verify exact forward inference parity against PyTorch dequant_logits
+    const tRun0 = performance.now();
+    const { logits, tOut, vocabSize } = runInference(model, feats, length);
+    const runMs = performance.now() - tRun0;
+
+    assert.equal(tOut, vec.t_out, `tOut mismatch for ${vec.name}`);
+    assert.equal(vocabSize, manifest.vocab.length);
+
+    let maxLogitDiff = 0;
+    for (let t = 0; t < tOut; t++) {
+      for (let v = 0; v < vocabSize; v++) {
+        const d = Math.abs(logits[t * vocabSize + v] - vec.dequant_logits[t][v]);
+        if (d > maxLogitDiff) maxLogitDiff = d;
+      }
+    }
+    overallMaxLogitDiff = Math.max(overallMaxLogitDiff, maxLogitDiff);
+    assert.ok(maxLogitDiff < 1e-4, `Logit diff ${maxLogitDiff} >= 1e-4 on ${vec.name}`);
+
+    // 3. Verify greedy decode + beam search match expected tokens/LaTeX
+    const greedyIds = ctcGreedyDecode(logits, tOut, vocabSize, model.blankId);
+    assert.deepEqual(greedyIds, vec.expected_token_ids, `Greedy IDs mismatch on ${vec.name}`);
+    assert.equal(decodeTokenIds(greedyIds, manifest.vocab), vec.expected_latex);
+
+    const beams = ctcPrefixBeamSearch(logits, tOut, vocabSize, 5, model.blankId);
+    assert.ok(beams.length >= 1);
+    console.log(
+      `  [parity] ${vec.name}: T=${length}->${tOut}, featDiff=${maxFeatDiff.toExponential(2)}, ` +
+        `logitDiff=${maxLogitDiff.toExponential(2)}, pred="${vec.expected_latex}", infer=${runMs.toFixed(1)}ms`
+    );
+  }
+
+  // Benchmark a realistic 160-point (~40-frame) equation latency
+  const synth160 = new Float32Array(160 * 8);
+  const tBench0 = performance.now();
+  runInference(model, synth160, 160);
+  const benchMs = performance.now() - tBench0;
+  console.log(
+    `  [summary] load=${loadMs.toFixed(1)}ms, maxFeatDiff=${overallMaxFeatDiff.toExponential(2)}, ` +
+      `maxLogitDiff=${overallMaxLogitDiff.toExponential(2)}, 160pt_infer=${benchMs.toFixed(1)}ms`
+  );
+});
+
+test('mathAst sanitizes broken CTC outputs and balances braces cleanly', () => {
+  // Real test-set failure case: stray excess `}`
+  assert.equal(
+    sanitizeLiveLatex('\\prod_{\\sigma\\in G_F}}\\sigma(J^{a_{\\sigma}})'),
+    '\\prod_{\\sigma\\in G_F}\\sigma(J^{a_{\\sigma}})'
+  );
+  // Incomplete fraction mid-stroke gets a clean \square placeholder
+  assert.equal(sanitizeLiveLatex('\\frac{a+b'), '\\frac{a+b}{\\square}');
+  assert.equal(sanitizeLiveLatex('x^'), 'x^{\\square}');
+  assert.equal(sanitizeLiveLatex('\\begin{matrix}1\\\\2'), '\\begin{matrix}1\\\\2\\end{matrix}');
+  // Operator prettifier
+  assert.equal(sanitizeLiveLatex('sin(x)+log(2)', { prettifyOps: true }), '\\sin (x)+\\log (2)');
+});
+
+test('detectScribbleErase recognizes zig-zag scratch-out over existing ink', () => {
+  const existing = [
+    [
+      [10, 10],
+      [20, 40],
+      [30, 10],
+    ],
+    [
+      [120, 10],
+      [130, 40],
+    ],
+  ];
+  const scratch = [
+    [5, 15],
+    [35, 18],
+    [6, 22],
+    [36, 25],
+    [5, 30],
+    [35, 33],
+    [6, 38],
+    [35, 40],
+    [8, 25],
+    [34, 20],
+  ];
+  const normalStroke = [
+    [5, 10],
+    [15, 20],
+    [25, 30],
+    [35, 40],
+    [40, 42],
+    [45, 44],
+    [50, 45],
+    [55, 46],
+    [60, 47],
+    [65, 48],
+  ];
+  assert.deepEqual(detectScribbleErase(scratch, existing), [0]);
+  assert.equal(detectScribbleErase(normalStroke, existing), null);
+});

@@ -76,6 +76,7 @@ export class ToolRegistry {
     if (id !== 'select') {
       this.setSelectedId(null);
     }
+    this.getActiveTool()?.onActivate?.();
     this._updateCursor();
     this.deps.bus.emit('tool:change', { toolId: id });
   }
@@ -377,6 +378,11 @@ export class ToolRegistry {
 
     if (mod && key === 'z') {
       e.preventDefault();
+      const active = /** @type {any} */ (this.getActiveTool());
+      if (!e.shiftKey && active?.hasActiveInk?.()) {
+        active.undoLastInkStroke();
+        return;
+      }
       if (e.shiftKey) {
         this.deps.history.redo();
       } else {
@@ -394,13 +400,27 @@ export class ToolRegistry {
     if (mod) return;
 
     if (key === 'p' || key === '1') this.setActiveTool('pen');
+    else if (key === 'm') this.setActiveTool('mathink');
     else if (key === 'e' || key === '2') this.setActiveTool('eraser');
     else if (key === 'l' || key === '3' || e.key === '$') this.setActiveTool('latex');
     else if (key === 'v' || key === '4') this.setActiveTool('select');
     else if (key === 'h' || key === '5') this.setActiveTool('pan');
     else if (key === 'b') this.deps.onToggleTheme();
     else if (key === '0') this.deps.viewport.reset();
-    else if (key === 'escape') this.setSelectedId(null);
+    else if (key === 'enter') {
+      const active = /** @type {any} */ (this.getActiveTool());
+      if (active?.hasActiveInk?.()) {
+        e.preventDefault();
+        active.commitCurrent();
+      }
+    } else if (key === 'escape') {
+      const active = /** @type {any} */ (this.getActiveTool());
+      if (active?.hasActiveInk?.()) {
+        active.clearSession();
+      } else {
+        this.setSelectedId(null);
+      }
+    }
     else if (key === 'delete' || key === 'backspace') {
       if (this.selectedId) {
         e.preventDefault();

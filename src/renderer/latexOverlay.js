@@ -21,6 +21,8 @@ export class LatexOverlay {
     this.deps = deps;
     /** @type {Map<string, { el: HTMLElement, contentEl: HTMLElement, renderKey: string }>} */
     this.nodes = new Map();
+    /** @type {Map<string, { el: HTMLElement, renderKey: string }>} */
+    this.remoteDrafts = new Map();
     this.syncViewport();
   }
 
@@ -30,6 +32,51 @@ export class LatexOverlay {
     if (selectedId) {
       this._updateHandleScale(selectedId);
     }
+  }
+
+  /**
+   * Show or clear an ephemeral live Math Ink LaTeX preview from a remote peer.
+   * @param {string} clientId
+   * @param {{ wx: number, wy: number, latex: string, color: string } | null} draft
+   */
+  setRemoteDraft(clientId, draft) {
+    const existing = this.remoteDrafts.get(clientId);
+    if (!draft || !draft.latex) {
+      if (existing) {
+        existing.el.remove();
+        this.remoteDrafts.delete(clientId);
+      }
+      return;
+    }
+
+    let entry = existing;
+    if (!entry) {
+      const el = document.createElement('div');
+      el.className = 'latex-node remote-latex-draft';
+      this.container.appendChild(el);
+      entry = { el, renderKey: '' };
+      this.remoteDrafts.set(clientId, entry);
+    }
+
+    const theme = this.deps.getTheme();
+    const katex = this.deps.getKatex();
+    entry.el.style.left = `${draft.wx}px`;
+    entry.el.style.top = `${draft.wy}px`;
+    entry.el.style.color = resolveColor(draft.color || 'ink', theme);
+
+    const key = `${Boolean(katex)}|${draft.latex}`;
+    if (entry.renderKey !== key) {
+      const { html } = renderLatexContent(katex, draft.latex, 'math');
+      entry.el.innerHTML = html;
+      entry.renderKey = key;
+    }
+  }
+
+  clearRemoteDrafts() {
+    for (const entry of this.remoteDrafts.values()) {
+      entry.el.remove();
+    }
+    this.remoteDrafts.clear();
   }
 
   /**

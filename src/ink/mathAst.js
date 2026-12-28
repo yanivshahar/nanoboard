@@ -1,0 +1,219 @@
+/**
+ * Valid-by-construction KaTeX sanitizer & scribble-through gesture detector.
+ *
+ * Raw CTC predictions mid-equation can temporarily have unbalanced braces
+ * (e.g., `\prod_{\sigma\in G_F}}` or `\frac{a+b` while you're still drawing
+ * the denominator). This module repairs them deterministically so KaTeX always
+ * renders a clean live preview (with `\square` placeholders for open slots).
+ */
+
+const TOKEN_RE = /\\(?:begin|end)\{[a-zA-Z*]+\}|\\([a-zA-Z]+|[^a-zA-Z\s])|(\S)/g;
+
+/** Known upright math function words that MathWriting's normalizedLabel spells without `\`. */
+const KNOWN_OPERATORS = [
+  'arcsin',
+  'arccos',
+  'arctan',
+  'sinh',
+  'cosh',
+  'tanh',
+  'sin',
+  'cos',
+  'tan',
+  'cot',
+  'sec',
+  'csc',
+  'log',
+  'ln',
+  'exp',
+  'lim',
+  'max',
+  'min',
+  'sup',
+  'inf',
+  'det',
+  'gcd',
+  'mod',
+];
+
+const OP_REGEX = new RegExp(`(^|[^a-zA-Z\\\\])(${KNOWN_OPERATORS.join('|')})(?![a-zA-Z])`, 'g');
+
+/**
+ * Lightly prettify standalone MathWriting plain-text operators (`sin`, `log`, `lim`)
+ * into upright LaTeX commands (`\sin`, `\log`, `\lim`) for crisp KaTeX rendering.
+ * @param {string} latex
+ * @returns {string}
+ */
+export function prettifyMathOperators(latex) {
+  if (!latex) return '';
+  return latex.replace(OP_REGEX, (match, prefix, op) => {
+    if (op === 'mod') return `${prefix}\\bmod `;
+    return `${prefix}\\${op} `;
+  });
+}
+
+/**
+ * Repair unbalanced braces, incomplete `\frac`/`\sqrt`/`^`/`_`, and unclosed matrix envs
+ * so KaTeX always renders cleanly during live streaming handwriting.
+ *
+ * @param {string} rawLatex
+ * @param {{ showSlots?: boolean, prettifyOps?: boolean }} [opts]
+ * @returns {string}
+ */
+export function sanitizeLiveLatex(rawLatex, opts = {}) {
+  const showSlots = opts.showSlots !== false;
+  const slot = showSlots ? '\\square' : '';
+  const trimmed = (rawLatex || '').trim();
+  if (!trimmed) return '';
+
+  const tokens = trimmed.match(TOKEN_RE) || [];
+  const out = [];
+  let braceDepth = 0;
+  let matrixDepth = 0;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok === '{') {
+      braceDepth++;
+      out.push(tok);
+    } else if (tok === '}') {
+      if (braceDepth > 0) {
+        braceDepth--;
+        out.push(tok);
+      }
+      // Drop stray excess `}` (e.g. `G_F}}`) instead of crashing KaTeX!
+    } else if (tok === '\\begin{matrix}') {
+      matrixDepth++;
+      out.push(tok);
+    } else if (tok === '\\end{matrix}') {
+      if (matrixDepth > 0) {
+        matrixDepth--;
+        out.push(tok);
+      }
+    } else {
+      out.push(tok);
+    }
+  }
+
+  // Close any unclosed `{` groups cleanly
+  while (braceDepth > 0) {
+    if (out.length > 0 && out[out.length - 1] === '{') {
+      if (slot) out.push(slot);
+    }
+    out.push('}');
+    braceDepth--;
+  }
+
+  // Close any unclosed `\begin{matrix}`
+  while (matrixDepth > 0) {
+    out.push('\\end{matrix}');
+    matrixDepth--;
+  }
+
+  // Join tokens with safe spacing between alpha commands and alphanumeric tokens
+  const joined = [];
+  for (let i = 0; i < out.length; i++) {
+    const tok = out[i];
+    if (joined.length > 0) {
+      const prev = joined[joined.length - 1];
+      const prevIsAlphaCmd =
+        prev.startsWith('\\') && prev.length > 1 && /^[a-zA-Z]+$/.test(prev.slice(1));
+      const currStartsAlnum = /^[a-zA-Z0-9]/.test(tok[0]);
+      if (prevIsAlphaCmd && currStartsAlnum) {
+        joined.push(' ');
+      }
+    }
+    joined.push(tok);
+  }
+
+  let s = joined.join('');
+
+  // Fill dangling operators at end of stream so KaTeX never throws on `x^`, `x_`, `\sqrt`, `\frac{a}`
+  s = s.replace(/\\frac\s*$/, `\\frac{${slot}}{${slot}}`);
+  s = s.replace(/\\frac(\{[^{}]*\})\s*$/, `\\frac$1{${slot}}`);
+  s = s.replace(/\\sqrt\s*$/, `\\sqrt{${slot}}`);
+  s = s.replace(/(\^|_)\s*$/, `$1{${slot}}`);
+  // Fix accidental double script like `x^_` or `x_^`
+  s = s.replace(/\^\s*_/g, '_').replace(/_\s*\^/g, '^');
+
+  if (opts.prettifyOps) {
+    s = prettifyMathOperators(s);
+  }
+  return s.trim();
+}
+
+/**
+ * Compute bounding box of a raw stroke `Array<[x, y]>`.
+ * @param {Array<[number, number]>} pts
+ */
+function strokeBounds(pts) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const x = pts[i][0];
+    const y = pts[i][1];
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
+}
+
+/**
+ * Heuristic scribble-through erase detector:
+ * Detects a fast back-and-forth scratch-out stroke (>= 3 sharp horizontal X reversals
+ * and total path length >= 2.8x its bounding width) overlapping one or more existing strokes.
+ *
+ * Returns indices of overlapped strokes to erase, or `null` if this is a normal math stroke.
+ *
+ * @param {Array<[number, number]>} candidate
+ * @param {Array<Array<[number, number]>>} existingStrokes
+ * @returns {number[] | null}
+ */
+export function detectScribbleErase(candidate, existingStrokes) {
+  if (!candidate || candidate.length < 10 || existingStrokes.length === 0) return null;
+
+  const cb = strokeBounds(candidate);
+  if (cb.w < 18) return null;
+
+  let pathLen = 0;
+  let reversals = 0;
+  let lastDir = 0;
+  const minStepX = Math.max(4, cb.w * 0.12);
+  let accumDx = 0;
+
+  for (let i = 1; i < candidate.length; i++) {
+    const dx = candidate[i][0] - candidate[i - 1][0];
+    const dy = candidate[i][1] - candidate[i - 1][1];
+    pathLen += Math.hypot(dx, dy);
+    accumDx += dx;
+    if (Math.abs(accumDx) >= minStepX) {
+      const dir = accumDx > 0 ? 1 : -1;
+      if (lastDir !== 0 && dir !== lastDir) {
+        reversals++;
+      }
+      lastDir = dir;
+      accumDx = 0;
+    }
+  }
+
+  // Must zig-zag horizontally at least 3 times and travel >= 2.6x its width
+  if (reversals < 3 || pathLen < cb.w * 2.6) return null;
+
+  const hitIndices = [];
+  for (let i = 0; i < existingStrokes.length; i++) {
+    const eb = strokeBounds(existingStrokes[i]);
+    const overlapX = Math.max(0, Math.min(cb.maxX, eb.maxX) - Math.max(cb.minX, eb.minX));
+    const overlapY = Math.max(0, Math.min(cb.maxY, eb.maxY) - Math.max(cb.minY, eb.minY));
+    const ew = Math.max(1, eb.w);
+    const eh = Math.max(1, eb.h);
+    if ((overlapX * overlapY) / (ew * eh) >= 0.25 || (overlapX > 0 && overlapY > 0 && eb.w < 12 && eb.h < 12)) {
+      hitIndices.push(i);
+    }
+  }
+
+  return hitIndices.length > 0 ? hitIndices : null;
+}
