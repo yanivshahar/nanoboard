@@ -3,12 +3,12 @@ import { Viewport } from './core/viewport.js';
 import { BoardState } from './core/state.js';
 import { HistoryManager } from './core/history.js';
 import { createBoardActions } from './core/actions.js';
-import { CanvasRenderer } from './renderer/canvasRenderer.js';
-import { LatexOverlay } from './renderer/latexOverlay.js';
+import { CanvasRenderer } from './renderer/canvasRenderer.js?v=4';
+import { LatexOverlay } from './renderer/latexOverlay.js?v=4';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js';
+import { ToolRegistry } from './tools/toolRegistry.js?v=4';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js';
+import { createMathInkTool } from './tools/mathInkTool.js?v=4';
 import { createEraserTool } from './tools/eraserTool.js';
 import { createLatexTool } from './tools/latexTool.js';
 import { createSelectTool } from './tools/selectTool.js';
@@ -16,7 +16,7 @@ import { createPanTool } from './tools/panTool.js';
 import { MqttRelayTransport } from './sync/mqttRelayTransport.js';
 import { BroadcastTransport } from './sync/broadcastTransport.js';
 import { CompositeTransport } from './sync/compositeTransport.js';
-import { SyncEngine } from './sync/syncEngine.js';
+import { SyncEngine } from './sync/syncEngine.js?v=4';
 import {
   loadTheme,
   saveTheme,
@@ -27,8 +27,8 @@ import {
   exportBoardJson,
   importBoardJson,
 } from './sync/storage.js';
-import { ToolbarUI } from './ui/toolbar.js';
-import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js';
+import { ToolbarUI } from './ui/toolbar.js?v=4';
+import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=4';
 import { LatexEditorUI } from './ui/latexEditor.js';
 import { showToast } from './ui/toast.js';
 
