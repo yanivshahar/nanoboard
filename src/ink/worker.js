@@ -30,16 +30,18 @@ async function ensureModelLoaded() {
 
   loadPromise = (async () => {
     const manifestUrl = new URL('./assets/manifest.json', import.meta.url);
-    const binUrl = new URL('./assets/model.bin', import.meta.url);
 
     self.postMessage({ type: 'status', state: 'loading', progress: 0.05 });
 
-    const manifestResp = await fetch(manifestUrl);
+    const manifestResp = await fetch(manifestUrl, { cache: 'no-cache' });
     if (!manifestResp.ok) {
       throw new Error(`Failed to fetch manifest.json (${manifestResp.status})`);
     }
     const manifest = await manifestResp.json();
 
+    // Content-hash query string guarantees browser cache never pairs a new manifest with an old model.bin
+    const ver = manifest.sha256 ? `?v=${manifest.sha256.slice(0, 8)}` : '';
+    const binUrl = new URL(`./assets/model.bin${ver}`, import.meta.url);
     const binResp = await fetch(binUrl);
     if (!binResp.ok) {
       throw new Error(`Failed to fetch model.bin (${binResp.status})`);
@@ -123,13 +125,17 @@ self.addEventListener('message', async (ev) => {
           reqId,
           rawLatex: '',
           displayLatex: '',
+          commitLatex: '',
           alternatives: [],
           latencyMs: 0,
+          pointCount: 0,
+          maxPoints: m.features?.max_points || 512,
         });
         return;
       }
 
       const { data: feats, length } = strokesToFeatures(strokes, m.features);
+      const maxPoints = m.features?.max_points || 512;
       const { logits, tOut, vocabSize } = runInference(m, feats, length);
       const beamWidth = Math.max(1, Math.min(8, msg.beamWidth || 5));
       const beams = ctcPrefixBeamSearch(logits, tOut, vocabSize, beamWidth, m.blankId);
@@ -158,6 +164,8 @@ self.addEventListener('message', async (ev) => {
         commitLatex: top.commit,
         alternatives,
         latencyMs,
+        pointCount: length,
+        maxPoints,
       });
     } catch (err) {
       self.postMessage({

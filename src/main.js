@@ -6,9 +6,9 @@ import { createBoardActions } from './core/actions.js';
 import { CanvasRenderer } from './renderer/canvasRenderer.js?v=4';
 import { LatexOverlay } from './renderer/latexOverlay.js?v=4';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js?v=4';
+import { ToolRegistry } from './tools/toolRegistry.js?v=5';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js?v=4';
+import { createMathInkTool } from './tools/mathInkTool.js?v=5';
 import { createEraserTool } from './tools/eraserTool.js';
 import { createLatexTool } from './tools/latexTool.js';
 import { createSelectTool } from './tools/selectTool.js';
@@ -159,6 +159,7 @@ async function bootstrap() {
     })
   );
   const mathInkTool = createMathInkTool({
+    bus,
     stripRootEl: mathInkStripEl,
     viewport,
     renderer: canvasRenderer,
@@ -222,7 +223,7 @@ async function bootstrap() {
   async function enterRoom(roomId, updateHash = true) {
     if (!roomId || roomId === currentRoomId) return;
     latexEditor.close();
-    mathInkTool.clearSession();
+    mathInkTool.resetForRoom();
     tools.setSelectedId(null);
     cursorOverlay.clear();
     canvasRenderer.clearRemoteDrafts();

@@ -22,16 +22,37 @@ export class MathInkRecognizer {
     this.progress = 0;
 
     this._nextReqId = 1;
+    this._generation = 0;
     this._inFlight = false;
-    /** @type {{ strokes: Array<Array<[number, number]>>, beamWidth: number, resolve: Function, reject: Function } | null} */
+    /** @type {{ strokes: Array<Array<[number, number]>>, beamWidth: number, generation: number, resolve: Function, reject: Function } | null} */
     this._pending = null;
-    /** @type {{ reqId: number, resolve: Function, reject: Function } | null} */
+    /** @type {{ reqId: number, generation: number, resolve: Function, reject: Function } | null} */
     this._active = null;
+  }
+
+  /**
+   * Invalidate any queued or in-flight recognition so stale Worker replies can never
+   * overwrite a Clear, Undo, or user-selected alternative pill.
+   */
+  cancel() {
+    this._generation++;
+    if (this._pending) {
+      const p = this._pending;
+      this._pending = null;
+      p.resolve({
+        rawLatex: '',
+        displayLatex: '',
+        commitLatex: '',
+        alternatives: [],
+        latencyMs: 0,
+        stale: true,
+      });
+    }
   }
 
   _ensureWorker() {
     if (this._worker) return this._worker;
-    const workerUrl = new URL('./worker.js', import.meta.url);
+    const workerUrl = new URL('./worker.js?v=5', import.meta.url);
     const worker = new Worker(workerUrl, { type: 'module' });
     worker.addEventListener('message', (ev) => this._handleMessage(ev.data));
     worker.addEventListener('error', (err) => {
@@ -72,6 +93,7 @@ export class MathInkRecognizer {
    */
   recognize(strokes, beamWidth = 5) {
     this._ensureWorker();
+    const generation = this._generation;
     return new Promise((resolve, reject) => {
       if (this._pending) {
         this._pending.resolve({
@@ -83,7 +105,7 @@ export class MathInkRecognizer {
           stale: true,
         });
       }
-      this._pending = { strokes, beamWidth, resolve, reject };
+      this._pending = { strokes, beamWidth, generation, resolve, reject };
       this._pump();
     });
   }
@@ -94,7 +116,7 @@ export class MathInkRecognizer {
     this._pending = null;
     const reqId = this._nextReqId++;
     this._inFlight = true;
-    this._active = { reqId, resolve: job.resolve, reject: job.reject };
+    this._active = { reqId, generation: job.generation, resolve: job.resolve, reject: job.reject };
     this._worker.postMessage({
       type: 'recognize',
       reqId,
@@ -117,7 +139,11 @@ export class MathInkRecognizer {
         const active = this._active;
         this._active = null;
         this._inFlight = false;
-        active.resolve(msg);
+        if (active.generation !== this._generation) {
+          active.resolve({ ...msg, stale: true });
+        } else {
+          active.resolve(msg);
+        }
       } else {
         this._inFlight = false;
       }

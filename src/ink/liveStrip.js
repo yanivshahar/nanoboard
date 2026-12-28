@@ -1,10 +1,17 @@
 import { renderLatexContent } from '../model/latex.js';
 import { resolveColor } from '../model/palette.js';
 
+const BAR_ICONS = {
+  undo: `<svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
+  clear: `<svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+  edit: `<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+  check: `<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>`,
+};
+
 /**
- * Floating Live KaTeX Strip anchored above/below the user's ghost-ink lane.
- * Displays real-time recognized LaTeX, 1-tap top-K beam disambiguation pills,
- * model download progress on first activation, and Undo / Clear / Edit / Place actions.
+ * Slim docked top preview bar (44px) for live Math Ink recognition.
+ * Fixed directly beneath `#room-bar` so it never jumps or covers `\int` limits,
+ * with an on-demand alternatives popover and a mobile-only bottom-left `− 100% +` zoom pill.
  */
 export class MathInkStripUI {
   /**
@@ -26,79 +33,116 @@ export class MathInkStripUI {
     this.deps = deps;
 
     this._visible = false;
-    this._anchor = /** @type {{ minX: number, minY: number, maxX: number, maxY: number } | null} */ (null);
+    this._altsOpen = false;
     this._status = { state: 'idle', progress: 0, error: '' };
     this._displayLatex = '';
     this._alternatives = [];
     this._selectedIdx = 0;
     this._strokeCount = 0;
-    this._latencyMs = 0;
+    this._canUndoClear = false;
     this._recognizing = false;
+    this._nearCap = false;
+    this._lastPreviewKey = '';
 
     this._buildDom();
-    this._onResize = () => {
-      if (this._visible) this.reposition();
-    };
-    window.addEventListener('resize', this._onResize);
-    if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', this._onResize);
-      window.visualViewport.addEventListener('scroll', this._onResize);
-    }
   }
 
   _buildDom() {
-    this.rootEl.className = 'ui-floating ink-strip hidden';
+    this.rootEl.className = 'ui-floating ink-bar-dock hidden';
     this.rootEl.setAttribute('role', 'region');
-    this.rootEl.setAttribute('aria-label', 'Live handwritten math preview');
+    this.rootEl.setAttribute('aria-label', 'Live handwritten math bar');
 
     this.rootEl.innerHTML = `
-      <div class="ink-strip-top">
-        <div class="ink-strip-preview" id="ink-preview">
-          <span class="ink-strip-hint">Scribble math anywhere…</span>
+      <div class="ink-bar-row">
+        <div class="ink-bar-preview" id="ink-preview">
+          <span class="ink-strip-hint">Draw math…</span>
         </div>
-        <div class="ink-strip-meta" id="ink-meta"></div>
-      </div>
-      <div class="ink-strip-alts hidden" id="ink-alts" aria-label="Alternative interpretations"></div>
-      <div class="ink-strip-actions">
-        <div class="ink-strip-btn-group">
-          <button type="button" class="ink-btn" id="ink-undo" title="Undo last stroke (Ctrl+Z)">Undo</button>
-          <button type="button" class="ink-btn" id="ink-clear" title="Clear ink (Esc)">Clear</button>
-          <button type="button" class="ink-btn" id="ink-edit" title="Edit raw LaTeX">Edit</button>
+        <button type="button" class="ink-alt-toggle hidden" id="ink-alt-toggle" title="Other interpretations" aria-expanded="false"></button>
+        <div class="toolbar-divider"></div>
+        <div class="ink-bar-actions">
+          <button type="button" class="ink-icon-btn" id="ink-undo" title="Undo stroke (Ctrl+Z)" aria-label="Undo last stroke">${BAR_ICONS.undo}</button>
+          <button type="button" class="ink-icon-btn ink-icon-danger" id="ink-clear" title="Clear ink (Esc — tap Undo to restore)" aria-label="Clear ink">${BAR_ICONS.clear}</button>
+          <button type="button" class="ink-icon-btn" id="ink-edit" title="Edit raw LaTeX" aria-label="Edit raw LaTeX">${BAR_ICONS.edit}</button>
+          <button type="button" class="ink-icon-btn ink-icon-primary" id="ink-place" title="Place equation (Enter)" aria-label="Place equation">${BAR_ICONS.check}</button>
         </div>
-        <button type="button" class="ink-btn ink-btn-primary" id="ink-place" title="Place equation (Enter)">Place ✓</button>
       </div>
+      <div class="ink-alts-popover hidden" id="ink-alts" role="listbox" aria-label="Alternative interpretations"></div>
     `;
 
-    // Prevent taps on the strip from triggering canvas pointerdown
-    this.rootEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+    // Compact bottom-left zoom capsule (mobile only via CSS; desktop already has toolbar zoom + wheel)
+    this._zoomPill = document.createElement('div');
+    this._zoomPill.className = 'ui-floating ink-zoom-pill hidden';
+    this._zoomPill.setAttribute('role', 'group');
+    this._zoomPill.setAttribute('aria-label', 'Canvas zoom controls');
+    this._zoomPill.innerHTML = `
+      <button type="button" class="ink-zoom-step" id="ink-zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+      <button type="button" class="ink-zoom-pct" id="ink-zoom-reset" title="Reset zoom to 100%">100%</button>
+      <button type="button" class="ink-zoom-step" id="ink-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+    `;
+    document.body.appendChild(this._zoomPill);
+
+    const stopPtr = (e) => e.stopPropagation();
+    this.rootEl.addEventListener('pointerdown', stopPtr);
+    this._zoomPill.addEventListener('pointerdown', stopPtr);
 
     this._previewEl = /** @type {HTMLElement} */ (this.rootEl.querySelector('#ink-preview'));
-    this._metaEl = /** @type {HTMLElement} */ (this.rootEl.querySelector('#ink-meta'));
+    this._altToggleBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-alt-toggle'));
     this._altsEl = /** @type {HTMLElement} */ (this.rootEl.querySelector('#ink-alts'));
     this._undoBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-undo'));
     this._clearBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-clear'));
     this._editBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-edit'));
     this._placeBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-place'));
+    this._zoomPctBtn = /** @type {HTMLButtonElement} */ (this._zoomPill.querySelector('#ink-zoom-reset'));
 
+    this._altToggleBtn.addEventListener('click', () => {
+      this._altsOpen = !this._altsOpen;
+      this._syncAltsPopover();
+    });
     this._undoBtn.addEventListener('click', () => this.deps.onUndoStroke());
     this._clearBtn.addEventListener('click', () => this.deps.onClear());
     this._editBtn.addEventListener('click', () => this.deps.onEditRaw());
     this._placeBtn.addEventListener('click', () => this.deps.onCommit());
+
+    const zoomCenter = (factor) => {
+      const cx = window.innerWidth * 0.5;
+      const cy = window.innerHeight * 0.5;
+      this.deps.viewport.zoomAt(factor, cx, cy);
+    };
+    this._zoomPill.querySelector('#ink-zoom-out').addEventListener('click', () => zoomCenter(0.8));
+    this._zoomPill.querySelector('#ink-zoom-in').addEventListener('click', () => zoomCenter(1.25));
+    this._zoomPctBtn.addEventListener('click', () => this.deps.viewport.reset());
   }
 
   show() {
     this._visible = true;
     this.rootEl.classList.remove('hidden');
+    this._zoomPill.classList.remove('hidden');
+    document.body.classList.add('math-ink-active');
+    this.syncZoom();
     this.render();
   }
 
   hide() {
     this._visible = false;
+    this._altsOpen = false;
     this.rootEl.classList.add('hidden');
+    this._zoomPill.classList.add('hidden');
+    document.body.classList.remove('math-ink-active');
   }
 
   isVisible() {
     return this._visible;
+  }
+
+  closeAlts() {
+    if (!this._altsOpen) return;
+    this._altsOpen = false;
+    this._syncAltsPopover();
+  }
+
+  syncZoom() {
+    if (!this._zoomPctBtn) return;
+    this._zoomPctBtn.textContent = `${Math.round(this.deps.viewport.scale * 100)}%`;
   }
 
   /**
@@ -115,23 +159,26 @@ export class MathInkStripUI {
 
   /**
    * @param {{
-   *   anchor?: { minX: number, minY: number, maxX: number, maxY: number } | null,
    *   strokeCount?: number,
+   *   canUndoClear?: boolean,
    *   recognizing?: boolean,
    *   displayLatex?: string,
    *   alternatives?: Array<{ raw: string, display: string, commit: string, logProb?: number }>,
    *   selectedIdx?: number,
-   *   latencyMs?: number,
+   *   nearCap?: boolean,
    * }} patch
    */
   update(patch) {
-    if ('anchor' in patch) this._anchor = patch.anchor ?? null;
     if (typeof patch.strokeCount === 'number') this._strokeCount = patch.strokeCount;
+    if (typeof patch.canUndoClear === 'boolean') this._canUndoClear = patch.canUndoClear;
     if (typeof patch.recognizing === 'boolean') this._recognizing = patch.recognizing;
     if (typeof patch.displayLatex === 'string') this._displayLatex = patch.displayLatex;
-    if (Array.isArray(patch.alternatives)) this._alternatives = patch.alternatives;
+    if (Array.isArray(patch.alternatives)) {
+      this._alternatives = patch.alternatives;
+      if (this._alternatives.length <= 1) this._altsOpen = false;
+    }
     if (typeof patch.selectedIdx === 'number') this._selectedIdx = patch.selectedIdx;
-    if (typeof patch.latencyMs === 'number') this._latencyMs = patch.latencyMs;
+    if (typeof patch.nearCap === 'boolean') this._nearCap = patch.nearCap;
     if (this._visible) this.render();
   }
 
@@ -140,101 +187,76 @@ export class MathInkStripUI {
     const theme = this.deps.getTheme();
     this._previewEl.style.color = resolveColor(this.deps.getColor(), theme);
 
-    // 1. Preview content
-    if (this._status.state === 'error') {
-      this._previewEl.innerHTML = `<span class="ink-strip-error">Model error: ${this._escape(this._status.error)}</span>`;
-    } else if (this._status.state === 'loading') {
-      const pct = Math.round((this._status.progress || 0) * 100);
-      this._previewEl.innerHTML = `<span class="ink-strip-hint">Loading local math model (~2.6 MB)… ${pct}%</span>`;
-    } else if (!this._displayLatex) {
-      this._previewEl.innerHTML =
-        this._strokeCount > 0
-          ? `<span class="ink-strip-hint">Recognizing…</span>`
-          : `<span class="ink-strip-hint">Scribble math — scribble over mistakes to erase</span>`;
-    } else {
-      const { html } = renderLatexContent(katex, this._displayLatex, 'math');
-      this._previewEl.innerHTML = html;
-    }
-
-    // 2. Meta badge
-    if (this._recognizing && this._status.state === 'ready') {
-      this._metaEl.textContent = '…';
-    } else if (this._latencyMs > 0 && this._strokeCount > 0) {
-      this._metaEl.textContent = `${this._latencyMs}ms`;
-    } else {
-      this._metaEl.textContent = '';
-    }
-
-    // 3. Top-K 1-tap disambiguation pills (show when >1 distinct beam exists)
-    if (this._alternatives.length > 1 && this._strokeCount > 0) {
-      this._altsEl.classList.remove('hidden');
-      this._altsEl.innerHTML = '';
-      for (let i = 0; i < Math.min(3, this._alternatives.length); i++) {
-        const alt = this._alternatives[i];
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `ink-alt-pill${i === this._selectedIdx ? ' is-active' : ''}`;
-        const { html } = renderLatexContent(katex, alt.display, 'math');
-        btn.innerHTML = html;
-        btn.addEventListener('click', () => {
-          this._selectedIdx = i;
-          this._displayLatex = alt.display;
-          this.deps.onSelectAlternative(alt);
-          this.render();
-        });
-        this._altsEl.appendChild(btn);
+    // 1. Cached KaTeX preview render (avoids redundant double-KaTeX calls & scroll resets)
+    const pct = Math.round((this._status.progress || 0) * 100);
+    const previewKey = `${Boolean(katex)}|${this._status.state}|${this._status.state === 'loading' ? pct : ''}|${this._status.error}|${this._strokeCount > 0 ? 1 : 0}|${this._displayLatex}`;
+    if (previewKey !== this._lastPreviewKey) {
+      this._lastPreviewKey = previewKey;
+      if (this._status.state === 'error') {
+        this._previewEl.innerHTML = `<span class="ink-strip-error">Model error: ${this._escape(this._status.error)}</span>`;
+      } else if (this._status.state === 'loading') {
+        this._previewEl.innerHTML = `<span class="ink-strip-hint">Loading math model… ${pct}%</span>`;
+      } else if (!this._displayLatex) {
+        this._previewEl.innerHTML =
+          this._strokeCount > 0
+            ? `<span class="ink-strip-hint">Recognizing…</span>`
+            : `<span class="ink-strip-hint">Draw math…</span>`;
+      } else {
+        const { html } = renderLatexContent(katex, this._displayLatex, 'math');
+        this._previewEl.innerHTML = html;
+        this._previewEl.scrollLeft = this._previewEl.scrollWidth;
       }
-    } else {
-      this._altsEl.classList.add('hidden');
-      this._altsEl.innerHTML = '';
     }
 
-    // 4. Button enable states
+    this._previewEl.classList.toggle('is-recognizing', this._recognizing && this._status.state === 'ready');
+
+    // 2. On-demand alternatives trigger
+    const hasAlts = this._alternatives.length > 1 && this._strokeCount > 0;
+    this._altToggleBtn.classList.toggle('hidden', !hasAlts);
+    if (hasAlts) {
+      const count = Math.min(3, this._alternatives.length);
+      this._altToggleBtn.textContent = `▾${count}`;
+    }
+    this._syncAltsPopover();
+
+    // 3. Button states (Undo stays enabled right after Clear so accidental clears are 1-tap reversible!)
     const hasStrokes = this._strokeCount > 0;
     const hasLatex = Boolean(this._displayLatex.trim());
-    this._undoBtn.disabled = !hasStrokes;
+    this._undoBtn.disabled = !hasStrokes && !this._canUndoClear;
     this._clearBtn.disabled = !hasStrokes;
     this._editBtn.disabled = !hasLatex;
-    this._placeBtn.disabled = !hasLatex;
-
-    this.reposition();
+    this._placeBtn.disabled = !hasLatex && !hasStrokes;
+    this._placeBtn.classList.toggle('is-near-cap', this._nearCap && hasStrokes);
   }
 
-  reposition() {
-    if (!this._visible) return;
-    const vv = window.visualViewport;
-    const vw = vv ? vv.width : window.innerWidth;
-    const vh = vv ? vv.height : window.innerHeight;
-    const offsetLeft = vv ? vv.offsetLeft : 0;
-    const offsetTop = vv ? vv.offsetTop : 0;
-
-    const rect = this.rootEl.getBoundingClientRect();
-    const cardW = rect.width || Math.min(360, vw - 20);
-    const cardH = rect.height || 92;
-    const margin = 12;
-    const topSafe = offsetTop + 62; // stay below room bar
-    const bottomSafe = offsetTop + vh - 76; // stay above bottom toolbar
-
-    let left = offsetLeft + (vw - cardW) * 0.5;
-    let top = topSafe;
-
-    if (this._anchor) {
-      const topLeft = this.deps.viewport.worldToScreen(this._anchor.minX, this._anchor.minY);
-      const botRight = this.deps.viewport.worldToScreen(this._anchor.maxX, this._anchor.maxY);
-      const centerX = (topLeft.x + botRight.x) * 0.5;
-      left = centerX - cardW * 0.5;
-      // Prefer placing right above the ghost-ink lane; flip below if too close to top bar
-      top = topLeft.y - cardH - 18;
-      if (top < topSafe) {
-        top = botRight.y + 18;
-      }
+  _syncAltsPopover() {
+    const show = this._altsOpen && this._alternatives.length > 1 && this._strokeCount > 0;
+    this._altToggleBtn.setAttribute('aria-expanded', String(show));
+    this._altToggleBtn.classList.toggle('is-active', show);
+    this._altsEl.classList.toggle('hidden', !show);
+    if (!show) {
+      this._altsEl.innerHTML = '';
+      return;
     }
 
-    left = Math.max(offsetLeft + margin, Math.min(offsetLeft + vw - cardW - margin, left));
-    top = Math.max(topSafe, Math.min(bottomSafe - cardH, top));
-
-    this.rootEl.style.left = `${Math.round(left)}px`;
-    this.rootEl.style.top = `${Math.round(top)}px`;
+    const katex = this.deps.getKatex();
+    this._altsEl.innerHTML = '';
+    for (let i = 0; i < Math.min(3, this._alternatives.length); i++) {
+      const alt = this._alternatives[i];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ink-alt-pill${i === this._selectedIdx ? ' is-active' : ''}`;
+      const { html } = renderLatexContent(katex, alt.display, 'math');
+      btn.innerHTML = html;
+      btn.addEventListener('click', () => {
+        this._selectedIdx = i;
+        this._displayLatex = alt.display;
+        this._altsOpen = false;
+        this.deps.onSelectAlternative(alt);
+        this.render();
+      });
+      this._altsEl.appendChild(btn);
+    }
   }
 
   _escape(s) {

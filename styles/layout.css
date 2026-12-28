@@ -92,8 +92,9 @@ body {
   z-index: var(--z-ui);
 }
 
-/* Top Room Bar */
+/* Top Room Bar (sits above selection / math-ink bar so its dropdown menu is never clipped) */
 #room-bar {
+  z-index: 30;
   top: calc(12px + var(--safe-top));
   left: calc(12px + var(--safe-left));
   right: calc(12px + var(--safe-right));

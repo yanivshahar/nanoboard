@@ -128,9 +128,9 @@ export function sanitizeLiveLatex(rawLatex, opts = {}) {
 
   let s = joined.join('');
 
-  // Fill dangling operators at end of stream so KaTeX never throws on `x^`, `x_`, `\sqrt`, `\frac{a}`
-  s = s.replace(/\\frac\s*$/, `\\frac{${slot}}{${slot}}`);
-  s = s.replace(/\\frac(\{[^{}]*\})\s*$/, `\\frac$1{${slot}}`);
+  // Fill dangling operators at end of stream (including nested braces like `\frac{a^{2}}`)
+  // so KaTeX never throws on incomplete fractions, roots, or scripts mid-equation.
+  s = _fillDanglingFrac(s, slot);
   s = s.replace(/\\sqrt\s*$/, `\\sqrt{${slot}}`);
   s = s.replace(/(\^|_)\s*$/, `$1{${slot}}`);
   // Fix accidental double script like `x^_` or `x_^`
@@ -140,6 +140,39 @@ export function sanitizeLiveLatex(rawLatex, opts = {}) {
     s = prettifyMathOperators(s);
   }
   return s.trim();
+}
+
+/**
+ * Append `{slot}` when a string ends with bare `\frac` or `\frac{<balanced-numerator>}`
+ * (handles arbitrary nested braces like `\frac{a^{2}}`).
+ * @param {string} s
+ * @param {string} slot
+ * @returns {string}
+ */
+function _fillDanglingFrac(s, slot) {
+  if (/\\frac\s*$/.test(s)) {
+    return s.replace(/\\frac\s*$/, `\\frac{${slot}}{${slot}}`);
+  }
+  // Scan backward if string ends with `}` to see whether it closes a `\frac{...}` numerator
+  const trimmed = s.trimEnd();
+  if (!trimmed.endsWith('}')) return s;
+  let depth = 0;
+  let openIdx = -1;
+  for (let i = trimmed.length - 1; i >= 0; i--) {
+    const ch = trimmed[i];
+    if (ch === '}') depth++;
+    else if (ch === '{') {
+      depth--;
+      if (depth === 0) {
+        openIdx = i;
+        break;
+      }
+    }
+  }
+  if (openIdx >= 5 && trimmed.slice(0, openIdx).trimEnd().endsWith('\\frac')) {
+    return `${trimmed}{${slot}}`;
+  }
+  return s;
 }
 
 /**
@@ -163,26 +196,30 @@ function strokeBounds(pts) {
 }
 
 /**
- * Heuristic scribble-through erase detector:
+ * Heuristic scribble-through erase detector (scale-invariant across zoom levels):
  * Detects a fast back-and-forth scratch-out stroke (>= 3 sharp horizontal X reversals
- * and total path length >= 2.8x its bounding width) overlapping one or more existing strokes.
+ * and total path length >= 2.6x its bounding width) overlapping one or more existing strokes.
  *
  * Returns indices of overlapped strokes to erase, or `null` if this is a normal math stroke.
  *
  * @param {Array<[number, number]>} candidate
  * @param {Array<Array<[number, number]>>} existingStrokes
+ * @param {number} [viewportScale=1]
  * @returns {number[] | null}
  */
-export function detectScribbleErase(candidate, existingStrokes) {
+export function detectScribbleErase(candidate, existingStrokes, viewportScale = 1) {
   if (!candidate || candidate.length < 10 || existingStrokes.length === 0) return null;
 
   const cb = strokeBounds(candidate);
-  if (cb.w < 18) return null;
+  const scale = Math.max(0.15, viewportScale || 1);
+  // Require at least ~18 screen pixels wide (so zoomed-in 300% small strokes still erase cleanly)
+  const minWidthWorld = 18 / scale;
+  if (cb.w < minWidthWorld) return null;
 
   let pathLen = 0;
   let reversals = 0;
   let lastDir = 0;
-  const minStepX = Math.max(4, cb.w * 0.12);
+  const minStepX = Math.max(4 / scale, cb.w * 0.12);
   let accumDx = 0;
 
   for (let i = 1; i < candidate.length; i++) {
@@ -203,14 +240,18 @@ export function detectScribbleErase(candidate, existingStrokes) {
   // Must zig-zag horizontally at least 3 times and travel >= 2.6x its width
   if (reversals < 3 || pathLen < cb.w * 2.6) return null;
 
+  const tinyThreshold = 12 / scale;
   const hitIndices = [];
   for (let i = 0; i < existingStrokes.length; i++) {
     const eb = strokeBounds(existingStrokes[i]);
     const overlapX = Math.max(0, Math.min(cb.maxX, eb.maxX) - Math.max(cb.minX, eb.minX));
     const overlapY = Math.max(0, Math.min(cb.maxY, eb.maxY) - Math.max(cb.minY, eb.minY));
-    const ew = Math.max(1, eb.w);
-    const eh = Math.max(1, eb.h);
-    if ((overlapX * overlapY) / (ew * eh) >= 0.25 || (overlapX > 0 && overlapY > 0 && eb.w < 12 && eb.h < 12)) {
+    const ew = Math.max(1e-3, eb.w);
+    const eh = Math.max(1e-3, eb.h);
+    if (
+      (overlapX * overlapY) / (ew * eh) >= 0.25 ||
+      (overlapX > 0 && overlapY > 0 && eb.w < tinyThreshold && eb.h < tinyThreshold)
+    ) {
       hitIndices.push(i);
     }
   }

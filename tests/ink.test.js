@@ -110,8 +110,9 @@ test('mathAst sanitizes broken CTC outputs and balances braces cleanly', () => {
     sanitizeLiveLatex('\\prod_{\\sigma\\in G_F}}\\sigma(J^{a_{\\sigma}})'),
     '\\prod_{\\sigma\\in G_F}\\sigma(J^{a_{\\sigma}})'
   );
-  // Incomplete fraction mid-stroke gets a clean \square placeholder
+  // Incomplete fraction mid-stroke (including nested braces!) gets a clean \square placeholder
   assert.equal(sanitizeLiveLatex('\\frac{a+b'), '\\frac{a+b}{\\square}');
+  assert.equal(sanitizeLiveLatex('\\frac{a^{2}}'), '\\frac{a^{2}}{\\square}');
   assert.equal(sanitizeLiveLatex('x^'), 'x^{\\square}');
   assert.equal(sanitizeLiveLatex('\\begin{matrix}1\\\\2'), '\\begin{matrix}1\\\\2\\end{matrix}');
   // Operator prettifier
@@ -156,4 +157,13 @@ test('detectScribbleErase recognizes zig-zag scratch-out over existing ink', () 
   ];
   assert.deepEqual(detectScribbleErase(scratch, existing), [0]);
   assert.equal(detectScribbleErase(normalStroke, existing), null);
+
+  // Zoomed-in 3x small exponent (8 world units wide) must still scribble-erase cleanly
+  const tinyExisting = [[[10, 10], [15, 18], [18, 10]]];
+  const tinyScratch = [
+    [9, 11], [19, 12], [9, 13], [19, 14], [9, 15],
+    [19, 16], [9, 17], [19, 18], [10, 14], [18, 12],
+  ];
+  assert.equal(detectScribbleErase(tinyScratch, tinyExisting, 1.0), null);
+  assert.deepEqual(detectScribbleErase(tinyScratch, tinyExisting, 3.0), [0]);
 });

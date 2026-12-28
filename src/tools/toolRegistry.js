@@ -67,7 +67,7 @@ export class ToolRegistry {
     const prev = this.getActiveTool();
     if (prev) {
       prev.onCancel?.();
-      prev.onDeactivate?.();
+      prev.onDeactivate?.(id);
     }
     this._pointers.clear();
     this._primaryPointerId = null;
@@ -220,13 +220,14 @@ export class ToolRegistry {
 
     const toolEv = this._makeToolEvent(e);
 
-    // Quick touch double-tap on a LaTeX node opens editor immediately (except when erasing or grabbing handles)
+    // Quick touch double-tap on a LaTeX node opens editor immediately (except when drawing or erasing)
     if (
       e.pointerType !== 'mouse' &&
       toolEv.latexId &&
       !toolEv.isResizeHandle &&
       !toolEv.isWidthHandle &&
-      this.activeToolId !== 'eraser'
+      this.activeToolId !== 'eraser' &&
+      this.activeToolId !== 'mathink'
     ) {
       const now = Date.now();
       if (this._lastLatexTap.id === toolEv.latexId && now - this._lastLatexTap.time < 340) {
