@@ -10,12 +10,16 @@ import {
   sanitizeLiveLatex,
   scoreLatexSyntax,
   joinContinuationLatex,
+  joinSpliceLatex,
+  tokenizeLatexTopLevel,
+  applyTokenQuickAction,
 } from '../src/ink/mathAst.js';
 import {
   shouldAutoCommitNewStroke,
   detectScribbleErase,
   computeCommittedPlacement,
   findContinuationTarget,
+  pickTokenIndexForTap,
   transformCachedStrokes,
 } from '../src/ink/geometry.js';
 import { InkSessionCache } from '../src/ink/sessionCache.js';
@@ -233,27 +237,61 @@ test('computeCommittedPlacement matches drawn scale, handles flat symbols, and c
   assert.equal(minus.wx, 80);
 });
 
-test('findContinuationTarget enforces strict non-oscillating hysteresis and rehydrate vs append modes', () => {
+test('findContinuationTarget is append-only on right edge with strict non-oscillating hysteresis', () => {
   const node = {
     id: 'tex_1',
     bounds: { minX: 50, minY: 100, maxX: 200, maxY: 140 },
     scale: 1,
-    canRehydrate: true,
   };
-  // Continuing right after equation -> rehydrate
-  assert.deepEqual(findContinuationTarget([230, 120], [node], 1.0), { id: 'tex_1', mode: 'rehydrate' });
-  // Drawing a new line below (same point that triggers auto-commit) -> MUST NOT reopen!
+  // Continuing right after equation -> append mode
+  assert.deepEqual(findContinuationTarget([230, 120], [node], 1.0), { id: 'tex_1', mode: 'append' });
+  // Touching equation body -> MUST NOT explode/append
+  assert.equal(findContinuationTarget([90, 120], [node], 1.0), null);
+  // Drawing a new line below (same point that triggers auto-commit) -> MUST NOT re-attach!
   assert.equal(findContinuationTarget([55, 225], [node], 1.0), null);
-  // Far right (same point that triggers auto-commit) -> MUST NOT reopen!
+  // Far right (same point that triggers auto-commit) -> MUST NOT re-attach!
   assert.equal(findContinuationTarget([400, 120], [node], 1.0), null);
-
-  // Over point budget / uncached node -> append mode on right edge only
-  const appendOnly = { ...node, canRehydrate: false };
-  assert.deepEqual(findContinuationTarget([230, 120], [appendOnly], 1.0), { id: 'tex_1', mode: 'append' });
-  assert.equal(findContinuationTarget([60, 120], [appendOnly], 1.0), null);
 });
 
-test('transformCachedStrokes + InkSessionCache + joinContinuationLatex preserve invariants', () => {
+test('tokenizeLatexTopLevel + applyTokenQuickAction + joinSpliceLatex enable modular midway edits', () => {
+  const eq = '\\int_{0}^{1} x^{2} + \\frac{a+b}{c} = 0';
+  const toks = tokenizeLatexTopLevel(eq);
+  assert.deepEqual(
+    toks.map((t) => t.text),
+    ['\\int_{0}^{1}', 'x^{2}', '+', '\\frac{a+b}{c}', '=', '0']
+  );
+
+  // Balanced `\left...\right` and extra unary commands stay atomic
+  const adv = tokenizeLatexTopLevel('\\mathcal{F}\\left(x+1\\right) + \\ddot{y}');
+  assert.deepEqual(
+    adv.map((t) => t.text),
+    ['\\mathcal{F}', '\\left(x+1\\right)', '+', '\\ddot{y}']
+  );
+
+  // Tap mapping hits the right token across width
+  assert.equal(pickTokenIndexForTap(55, { minX: 50, maxX: 230 }, toks.length), 0);
+  assert.equal(pickTokenIndexForTap(140, { minX: 50, maxX: 230 }, toks.length), 3);
+
+  // 1-tap wrap dot on `x`
+  const simple = 'x + 3y = 0';
+  const sToks = tokenizeLatexTopLevel(simple);
+  const dotted = applyTokenQuickAction(simple, sToks, 0, { kind: 'wrap-dot' });
+  assert.equal(dotted.latex, '\\dot{x} + 3y = 0');
+
+  // 1-tap insert `(` before `3`
+  const parens = applyTokenQuickAction(simple, sToks, 2, { kind: 'insert-before', snippet: '(' });
+  assert.equal(parens.latex, 'x + ( 3 y = 0');
+
+  // 1-tap delete `3`
+  const del = applyTokenQuickAction(simple, sToks, 2, { kind: 'delete' });
+  assert.equal(del.latex, 'x + y = 0');
+
+  // Splice joiner keeps safe spacing around commands
+  assert.equal(joinSpliceLatex('\\alpha', 'x', '+ 1'), '\\alpha x + 1');
+  assert.equal(joinContinuationLatex('x+1', '= 0'), 'x+1 = 0');
+});
+
+test('transformCachedStrokes + InkSessionCache preserve chunk invariants', () => {
   const moved = transformCachedStrokes(
     [[[10, 20], [30, 40]]],
     { x: 10, y: 20, scale: 1 },
@@ -266,19 +304,20 @@ test('transformCachedStrokes + InkSessionCache + joinContinuationLatex preserve 
     id: 'tex_a',
     strokes: [[[0, 0], [10, 10]]],
     pointCount: 120,
-    content: 'x+1',
-    displayLatex: 'x+1',
-    alternatives: [{ raw: 'x+1', display: 'x+1', commit: 'x+1' }],
+    content: 'x+1 = 0',
+    displayLatex: 'x+1 = 0',
+    splicePrefix: 'x+1',
+    spliceSuffix: '',
+    alternatives: [{ raw: '=0', chipDisplay: '= 0', display: 'x+1 = 0', commit: 'x+1 = 0' }],
     selectedIdx: 0,
     itemX: 0,
     itemY: 0,
     itemScale: 1,
     bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 },
+    isSplice: true,
   });
-  const liveItem = { id: 'tex_a', type: 'latex', content: 'x+1', deleted: false };
-  assert.equal(cache.canRehydrate(cache.get('tex_a'), liveItem), true);
-  // Externally edited content must invalidate re-hydration safety check
-  assert.equal(cache.canRehydrate(cache.get('tex_a'), { ...liveItem, content: 'x+2' }), false);
-
-  assert.equal(joinContinuationLatex('x+1', '= 0'), 'x+1 = 0');
+  const liveItem = { id: 'tex_a', type: 'latex', content: 'x+1 = 0', deleted: false };
+  assert.equal(cache.isFreshForItem(cache.get('tex_a'), liveItem), true);
+  assert.equal(cache.get('tex_a').splicePrefix, 'x+1');
+  assert.equal(cache.isFreshForItem(cache.get('tex_a'), { ...liveItem, content: 'x+2' }), false);
 });

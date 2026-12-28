@@ -7,7 +7,7 @@
  * renders a clean live preview (with `\square` placeholders for open slots).
  */
 
-export { shouldAutoCommitNewStroke, detectScribbleErase } from './geometry.js?v=7';
+export { shouldAutoCommitNewStroke, detectScribbleErase } from './geometry.js?v=8';
 
 const TOKEN_RE = /\\(?:begin|end)\{[a-zA-Z*]+\}|\\([a-zA-Z]+|[^a-zA-Z\s])|(\S)/g;
 
@@ -253,9 +253,244 @@ export function scoreLatexSyntax(rawLatex) {
  * @returns {string}
  */
 export function joinContinuationLatex(prefixLatex, suffixLatex) {
-  const pre = (prefixLatex || '').trim();
-  const suf = (suffixLatex || '').trim();
-  if (!pre) return suf;
-  if (!suf) return pre;
-  return `${pre} ${suf}`;
+  return joinSpliceLatex(prefixLatex, suffixLatex, '');
+}
+
+function _joinTwoLatex(left, right) {
+  const l = (left || '').trimEnd();
+  const r = (right || '').trimStart();
+  if (!l) return r;
+  if (!r) return l;
+  // Always separate if left ends with an alpha command (`\alpha`, `\sin`) and right starts with a letter,
+  // or between standalone tokens for clean readability.
+  const needsSpace = /\\[a-zA-Z]+$/.test(l) && /^[a-zA-Z]/.test(r);
+  const attachTight = r.startsWith('^') || r.startsWith('_') || l.endsWith('^') || l.endsWith('_') || l.endsWith('{') || r.startsWith('}');
+  if (attachTight && !needsSpace) return `${l}${r}`;
+  return `${l} ${r}`;
+}
+
+/**
+ * Losslessly splice `middle` between `prefix` and `suffix` with safe LaTeX command spacing.
+ * @param {string} prefix
+ * @param {string} middle
+ * @param {string} suffix
+ * @returns {string}
+ */
+export function joinSpliceLatex(prefix, middle, suffix) {
+  const left = _joinTwoLatex(prefix, middle);
+  return _joinTwoLatex(left, suffix).trim();
+}
+
+const BINARY_ARG_COMMANDS = new Set(['\\frac', '\\dfrac', '\\tfrac', '\\binom', '\\overset', '\\underset']);
+
+const EXTRA_UNARY_COMMANDS = new Set([
+  '\\text',
+  '\\operatorname',
+  '\\mathcal',
+  '\\mathfrak',
+  '\\mathscr',
+  '\\mathsf',
+  '\\mathtt',
+  '\\ddot',
+  '\\widehat',
+  '\\widetilde',
+  '\\overbrace',
+  '\\underbrace',
+  '\\boxed',
+  '\\cancel',
+  '\\phantom',
+]);
+
+function _skipWs(s, pos) {
+  while (pos < s.length && /\s/.test(s[pos])) pos++;
+  return pos;
+}
+
+function _readBalancedGroup(s, pos, openCh, closeCh) {
+  if (pos >= s.length || s[pos] !== openCh) return pos;
+  let depth = 0;
+  let i = pos;
+  while (i < s.length) {
+    if (s[i] === '\\' && i + 1 < s.length) {
+      i += 2;
+      continue;
+    }
+    if (s[i] === openCh) depth++;
+    else if (s[i] === closeCh) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    i++;
+  }
+  return s.length;
+}
+
+function _readLatexArg(s, pos) {
+  const i = _skipWs(s, pos);
+  if (i >= s.length) return i;
+  if (s[i] === '{') return _readBalancedGroup(s, i, '{', '}');
+  if (s[i] === '\\') {
+    let j = i + 1;
+    if (j < s.length && /[a-zA-Z]/.test(s[j])) {
+      while (j < s.length && /[a-zA-Z]/.test(s[j])) j++;
+      return j;
+    }
+    return Math.min(s.length, j + 1);
+  }
+  return i + 1;
+}
+
+/**
+ * Split a LaTeX expression into top-level balanced visual tokens with exact source slices.
+ * Keeps compounds intact (`\frac{a}{b}`, `\sqrt[3]{x}`, `\dot{x}`, `\begin{...}...\end{...}`)
+ * and attaches immediately trailing `^{...}` / `_{...}` scripts to their base atom.
+ *
+ * @param {string} latex
+ * @returns {Array<{ text: string, start: number, end: number }>}
+ */
+export function tokenizeLatexTopLevel(latex) {
+  const s = latex || '';
+  const tokens = [];
+  let i = 0;
+
+  while (i < s.length) {
+    i = _skipWs(s, i);
+    if (i >= s.length) break;
+    const start = i;
+    let end = i;
+
+    if (s.startsWith('\\begin{', i)) {
+      const envEnd = s.indexOf('}', i + 7);
+      if (envEnd !== -1) {
+        const envName = s.slice(i + 7, envEnd);
+        const closeTag = `\\end{${envName}}`;
+        const openTag = `\\begin{${envName}}`;
+        let depth = 1;
+        let scan = envEnd + 1;
+        while (scan < s.length && depth > 0) {
+          const nextOpen = s.indexOf(openTag, scan);
+          const nextClose = s.indexOf(closeTag, scan);
+          if (nextClose === -1) {
+            scan = s.length;
+            break;
+          }
+          if (nextOpen !== -1 && nextOpen < nextClose) {
+            depth++;
+            scan = nextOpen + openTag.length;
+          } else {
+            depth--;
+            scan = nextClose + closeTag.length;
+          }
+        }
+        end = scan;
+      } else {
+        end = i + 1;
+      }
+    } else if (s[i] === '\\') {
+      let cmdEnd = i + 1;
+      if (cmdEnd < s.length && /[a-zA-Z]/.test(s[cmdEnd])) {
+        while (cmdEnd < s.length && /[a-zA-Z]/.test(s[cmdEnd])) cmdEnd++;
+      } else if (cmdEnd < s.length) {
+        cmdEnd++;
+      }
+      const cmd = s.slice(i, cmdEnd);
+      end = cmdEnd;
+
+      if (cmd === '\\left') {
+        // Keep balanced `\left<delim>...\right<delim>` intact so deleting/replacing never leaves unmatched `\right`
+        let scan = _readLatexArg(s, end);
+        let depth = 1;
+        while (scan < s.length && depth > 0) {
+          if (s.startsWith('\\left', scan) && !/[a-zA-Z]/.test(s[scan + 5] || '')) {
+            depth++;
+            scan = _readLatexArg(s, scan + 5);
+          } else if (s.startsWith('\\right', scan) && !/[a-zA-Z]/.test(s[scan + 6] || '')) {
+            depth--;
+            scan = _readLatexArg(s, scan + 6);
+          } else {
+            scan++;
+          }
+        }
+        end = scan;
+      } else if (cmd === '\\right') {
+        end = _readLatexArg(s, end);
+      } else if (BINARY_ARG_COMMANDS.has(cmd)) {
+        end = _readLatexArg(s, end);
+        end = _readLatexArg(s, end);
+      } else if (UNARY_ARG_COMMANDS.has(cmd) || EXTRA_UNARY_COMMANDS.has(cmd)) {
+        const afterWs = _skipWs(s, end);
+        if (cmd === '\\sqrt' && s[afterWs] === '[') {
+          end = _readBalancedGroup(s, afterWs, '[', ']');
+        }
+        end = _readLatexArg(s, end);
+      }
+    } else if (s[i] === '{') {
+      end = _readBalancedGroup(s, i, '{', '}');
+    } else {
+      end = i + 1;
+    }
+
+    // Attach trailing scripts (`^...` / `_...`) cleanly to this base atom (e.g. `\int_0^1`, `x^2`)
+    while (end < s.length) {
+      const next = _skipWs(s, end);
+      if (next < s.length && (s[next] === '^' || s[next] === '_')) {
+        end = _readLatexArg(s, next + 1);
+      } else {
+        break;
+      }
+    }
+
+    const text = s.slice(start, end).trim();
+    if (text) {
+      tokens.push({ text, start, end });
+    }
+    i = Math.max(end, start + 1);
+  }
+
+  return tokens;
+}
+
+/**
+ * Apply a 1-tap modular token edit (`delete`, `insert-before`, `insert-after`, `wrap-dot`)
+ * to `latex` at token index `idx`, returning the updated LaTeX and next selected token index.
+ *
+ * @param {string} latex
+ * @param {Array<{ text: string, start: number, end: number }>} tokens
+ * @param {number} idx
+ * @param {{ kind: 'delete' | 'insert-before' | 'insert-after' | 'wrap-dot', snippet?: string }} action
+ * @returns {{ latex: string, nextIdx: number }}
+ */
+export function applyTokenQuickAction(latex, tokens, idx, action) {
+  if (!tokens || idx < 0 || idx >= tokens.length) {
+    return { latex, nextIdx: 0 };
+  }
+  const tok = tokens[idx];
+  const prefix = latex.slice(0, tok.start);
+  const suffix = latex.slice(tok.end);
+
+  if (action.kind === 'delete') {
+    const nextLatex = joinSpliceLatex(prefix, '', suffix);
+    const nextTokens = tokenizeLatexTopLevel(nextLatex);
+    return { latex: nextLatex, nextIdx: Math.min(idx, Math.max(0, nextTokens.length - 1)) };
+  }
+
+  if (action.kind === 'insert-before') {
+    const snip = action.snippet || '';
+    const nextLatex = joinSpliceLatex(prefix, _joinTwoLatex(snip, tok.text), suffix);
+    return { latex: nextLatex, nextIdx: idx + 1 };
+  }
+
+  if (action.kind === 'insert-after') {
+    const snip = action.snippet || '';
+    const nextLatex = joinSpliceLatex(prefix, _joinTwoLatex(tok.text, snip), suffix);
+    return { latex: nextLatex, nextIdx: idx + 1 };
+  }
+
+  if (action.kind === 'wrap-dot') {
+    const wrapped = tok.text.startsWith('\\dot{') ? tok.text : `\\dot{${tok.text}}`;
+    const nextLatex = joinSpliceLatex(prefix, wrapped, suffix);
+    return { latex: nextLatex, nextIdx: idx };
+  }
+
+  return { latex, nextIdx: idx };
 }

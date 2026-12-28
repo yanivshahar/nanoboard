@@ -1,27 +1,35 @@
-import { MathInkRecognizer } from '../ink/recognizer.js?v=7';
-import { MathInkStripUI } from '../ink/liveStrip.js?v=7';
+import { MathInkRecognizer } from '../ink/recognizer.js?v=8';
+import { MathInkStripUI } from '../ink/liveStrip.js?v=8';
 import {
   computeStrokesBounds,
   computeCommittedPlacement,
   detectScribbleErase,
   findContinuationTarget,
+  pickTokenIndexForTap,
   shouldAutoCommitNewStroke,
   transformCachedStrokes,
-} from '../ink/geometry.js?v=7';
-import { joinContinuationLatex } from '../ink/mathAst.js?v=7';
-import { InkSessionCache } from '../ink/sessionCache.js?v=7';
+} from '../ink/geometry.js?v=8';
+import {
+  applyTokenQuickAction,
+  joinSpliceLatex,
+  tokenizeLatexTopLevel,
+} from '../ink/mathAst.js?v=8';
+import { InkSessionCache } from '../ink/sessionCache.js?v=8';
 import { makeId, round2 } from '../core/id.js';
 
 const RECOGNIZE_DEBOUNCE_MS = 110;
 const TOUCH_HINT_KEY = 'nanoboard.mathink.hintShown';
 
 /**
- * Live streaming Math Ink tool (`M`):
- * Orchestrates pointer lifecycle over pure, testable `src/ink/*` modules:
- * - `geometry.js`: scale matching, auto-commit lanes, continuation hysteresis, scribble erase
- * - `sessionCache.js`: local LRU stroke/alternatives memory (never bloats sync/storage)
- * - `recognizer.js`: lazy Web Worker + local INT8 BiGRU CTC model
- * - `liveStrip.js`: slim docked top bar + fix chips + responsive `Auto` toggle + mobile zoom
+ * Live streaming Math Ink tool (`M`).
+ * See `docs/math-ink-features.md` for the full feature registry, module boundaries, and invariants.
+ *
+ * Explicit 5-state machine (`mode.kind`):
+ * - `idle`       : ready to draw a new equation, append right-edge, or tap an equation to patch
+ * - `drawing`    : live standalone ghost-ink session (auto-commits on new line when `Auto` ON)
+ * - `inspecting` : modular Token Inspect strip for a tapped committed equation (1-tap patch/rewrite/insert/delete)
+ * - `splicing`   : unified `{ targetId, prefix, suffix }` handwriting splice (append, replace token, or insert midway)
+ * - `quickfix`   : post-commit state keeping chunk-only fix chips, Undo-last-chunk, and raw Edit 1 tap away
  *
  * @param {{
  *   bus: ReturnType<import('../core/eventBus.js').createEventBus>,
@@ -52,6 +60,28 @@ const TOUCH_HINT_KEY = 'nanoboard.mathink.hintShown';
  * }} deps
  */
 export function createMathInkTool(deps) {
+  /**
+   * @type {
+   *   | { kind: 'idle' }
+   *   | { kind: 'drawing' }
+   *   | { kind: 'quickfix', targetId: string }
+   *   | { kind: 'inspecting', targetId: string, tokens: Array<{ text: string, start: number, end: number }>, selectedIdx: number }
+   *   | {
+   *       kind: 'splicing',
+   *       targetId: string,
+   *       origin: 'append' | 'replace' | 'insert-before' | 'insert-after' | 'reopen',
+   *       prefix: string,
+   *       suffix: string,
+   *       expectedContent: string,
+   *       anchor: { x: number, y: number, scale: number },
+   *       color: import('../model/types.js').PaletteKey,
+   *       hideTarget: boolean,
+   *       hint: string,
+   *     }
+   * }
+   */
+  let mode = { kind: 'idle' };
+
   /** @type {Array<{ id: string, rawPoints: Array<[number, number]>, drawItem: import('../model/types.js').StrokeItem }>} */
   let sessionStrokes = [];
   /** @type {Array<{ id: string, rawPoints: Array<[number, number]>, drawItem: import('../model/types.js').StrokeItem }>} */
@@ -59,19 +89,7 @@ export function createMathInkTool(deps) {
   /** @type {any} */
   let activeStroke = null;
 
-  // In-place continuation / re-hydration state (zero BoardState mutation until commit)
-  /** @type {string | null} */
-  let editingId = null;
-  let editingExpectedContent = '';
-  let appendPrefixLatex = '';
-  /** @type {{ x: number, y: number, scale: number } | null} */
-  let appendTargetAnchor = null;
-
-  // Just-committed quick-fix state (lets user swap fix chips, Undo-to-ink, or Edit with 0 tool switches)
-  /** @type {string | null} */
-  let quickFixId = null;
-  let isCommittingLocal = false;
-
+  let currentChunkDisplay = '';
   let currentDisplayLatex = '';
   let currentCommitLatex = '';
   let currentAlternatives = [];
@@ -81,6 +99,7 @@ export function createMathInkTool(deps) {
   let debounceTimer = null;
   let needsRecognize = false;
   let isActiveTool = false;
+  let isCommittingLocal = false;
   let nearCapNotified = false;
   let autoCommitEnabled = deps.autoCommit !== false;
   let touchHintShown = false;
@@ -118,55 +137,110 @@ export function createMathInkTool(deps) {
     return sessionCache.isFreshForItem(last, item) ? last : null;
   }
 
-  function clearOverlayHighlights() {
-    deps.latexOverlay.setHiddenId(null);
-    deps.latexOverlay.setContinuationId(null);
+  function syncOverlayForMode() {
+    if (mode.kind === 'inspecting') {
+      deps.latexOverlay.setHiddenId(null);
+      deps.latexOverlay.setContinuationId(mode.targetId);
+    } else if (mode.kind === 'splicing') {
+      if (mode.hideTarget) {
+        deps.latexOverlay.setContinuationId(null);
+        deps.latexOverlay.setHiddenId(mode.targetId);
+      } else {
+        deps.latexOverlay.setHiddenId(null);
+        deps.latexOverlay.setContinuationId(mode.targetId);
+      }
+    } else {
+      deps.latexOverlay.setHiddenId(null);
+      deps.latexOverlay.setContinuationId(null);
+    }
   }
 
-  function resetContinuationState() {
-    editingId = null;
-    editingExpectedContent = '';
-    appendPrefixLatex = '';
-    appendTargetAnchor = null;
-    clearOverlayHighlights();
+  function syncCanvasGhostInk() {
+    const items = sessionStrokes.map((s) => s.drawItem);
+    if (activeStroke && activeStroke.shown) items.push(activeStroke.drawItem);
+    deps.renderer.setLocalInkDraft(items.length > 0 ? items : null);
   }
 
-  function syncIdleBarState() {
-    const qEntry = quickFixId ? sessionCache.get(quickFixId) : null;
-    const qItem = quickFixId ? deps.state.get(quickFixId) : null;
-    const hasQuickFix = Boolean(qEntry && sessionCache.isFreshForItem(qEntry, qItem));
-    if (!hasQuickFix) quickFixId = null;
-
+  function syncBar() {
     const lastFresh = getFreshLastCommitted();
     const canReopenLast = Boolean(lastFresh && lastFresh.strokes.length > 0);
 
-    if (hasQuickFix && qEntry) {
+    if (mode.kind === 'inspecting') {
       strip.update({
         strokeCount: 0,
-        canUndoClear: lastClearedStrokes.length > 0,
-        canReopenLast,
-        quickFixMode: true,
-        continuing: false,
-        recognizing: false,
-        displayLatex: qEntry.displayLatex,
-        alternatives: qEntry.alternatives,
-        selectedIdx: qEntry.selectedIdx,
-        nearCap: false,
-      });
-    } else {
-      strip.update({
-        strokeCount: 0,
-        canUndoClear: lastClearedStrokes.length > 0,
-        canReopenLast,
+        canUndoClear: false,
+        canReopenLast: false,
         quickFixMode: false,
-        continuing: false,
+        spliceContext: null,
+        inspectState: { tokens: mode.tokens, selectedIdx: mode.selectedIdx },
         recognizing: false,
         displayLatex: '',
         alternatives: [],
         selectedIdx: 0,
         nearCap: false,
       });
+      return;
     }
+
+    if (mode.kind === 'quickfix') {
+      const entry = sessionCache.get(mode.targetId);
+      const item = deps.state.get(mode.targetId);
+      if (entry && sessionCache.isFreshForItem(entry, item)) {
+        strip.update({
+          strokeCount: 0,
+          canUndoClear: lastClearedStrokes.length > 0,
+          canReopenLast,
+          quickFixMode: true,
+          spliceContext: null,
+          inspectState: null,
+          recognizing: false,
+          displayLatex: entry.displayLatex,
+          alternatives: entry.alternatives,
+          selectedIdx: entry.selectedIdx,
+          nearCap: false,
+        });
+        return;
+      }
+      mode = { kind: 'idle' };
+    }
+
+    if (mode.kind === 'splicing') {
+      strip.update({
+        strokeCount: sessionStrokes.length,
+        canUndoClear: false,
+        canReopenLast: false,
+        quickFixMode: false,
+        spliceContext: !mode.hideTarget
+          ? {
+              prefix: mode.prefix,
+              suffix: mode.suffix,
+              chunkDisplay: currentChunkDisplay,
+              hint: mode.hint,
+            }
+          : null,
+        inspectState: null,
+        recognizing: needsRecognize,
+        displayLatex: currentDisplayLatex,
+        alternatives: currentAlternatives,
+        selectedIdx: currentSelectedIdx,
+      });
+      return;
+    }
+
+    // `idle` or `drawing`
+    strip.update({
+      strokeCount: sessionStrokes.length,
+      canUndoClear: lastClearedStrokes.length > 0,
+      canReopenLast: sessionStrokes.length === 0 && canReopenLast,
+      quickFixMode: false,
+      spliceContext: null,
+      inspectState: null,
+      recognizing: needsRecognize,
+      displayLatex: currentDisplayLatex,
+      alternatives: currentAlternatives,
+      selectedIdx: currentSelectedIdx,
+      nearCap: sessionStrokes.length > 0 ? nearCapNotified : false,
+    });
   }
 
   function computePlacementForLatex(content, inkBounds) {
@@ -178,25 +252,195 @@ export function createMathInkTool(deps) {
     });
   }
 
-  /**
-   * Swap a just-committed node's LaTeX in-place when the user taps a fix chip right after commit.
-   */
-  function swapQuickFixAlternative(alt, idx) {
-    if (!quickFixId) return;
-    const entry = sessionCache.get(quickFixId);
-    const item = deps.state.get(quickFixId);
-    if (!entry || !sessionCache.isFreshForItem(entry, item)) {
-      quickFixId = null;
-      syncIdleBarState();
+  function broadcastLiveDraft() {
+    const bounds = computeStrokesBounds(sessionStrokes.map((s) => s.rawPoints));
+    if (!bounds || !currentDisplayLatex) {
+      deps.onLatexDraft(null);
+      return;
+    }
+    const placement =
+      mode.kind === 'splicing' && !mode.hideTarget
+        ? { wx: mode.anchor.x, wy: mode.anchor.y, scale: mode.anchor.scale }
+        : computePlacementForLatex(currentDisplayLatex, bounds);
+    deps.onLatexDraft({
+      wx: placement.wx,
+      wy: placement.wy,
+      scale: placement.scale,
+      latex: currentDisplayLatex,
+      color: mode.kind === 'splicing' ? mode.color : deps.getColor(),
+    });
+  }
+
+  // --- Token Inspect & Modular Patching ---
+
+  function enterInspectMode(id, tapWx = null) {
+    const item = deps.state.get(id);
+    if (!item || item.deleted || item.type !== 'latex') return false;
+    const tokens = tokenizeLatexTopLevel(item.content);
+    if (tokens.length === 0) {
+      deps.onOpenLatexEditor({
+        id: item.id,
+        wx: item.x,
+        wy: item.y,
+        content: item.content,
+        mode: item.mode || 'math',
+        color: item.color || deps.getColor(),
+      });
+      return true;
+    }
+
+    const bounds = deps.latexOverlay.getLatexNodeWorldBounds(id);
+    const selectedIdx =
+      typeof tapWx === 'number' && bounds
+        ? pickTokenIndexForTap(tapWx, bounds, tokens.length)
+        : tokens.length - 1;
+
+    mode = { kind: 'inspecting', targetId: id, tokens, selectedIdx };
+    syncOverlayForMode();
+    syncBar();
+    return true;
+  }
+
+  function startSpliceFromInspect(spliceKind) {
+    if (mode.kind !== 'inspecting') return;
+    const item = deps.state.get(mode.targetId);
+    if (!item || item.deleted || item.type !== 'latex') {
+      clearSession(false);
+      return;
+    }
+    const tok = mode.tokens[mode.selectedIdx];
+    if (!tok) return;
+
+    let prefix = '';
+    let suffix = '';
+    let hint = 'Draw replacement';
+    if (spliceKind === 'replace') {
+      prefix = item.content.slice(0, tok.start).trimEnd();
+      suffix = item.content.slice(tok.end).trimStart();
+      hint = 'Draw replacement';
+    } else if (spliceKind === 'insert-before') {
+      prefix = item.content.slice(0, tok.start).trimEnd();
+      suffix = item.content.slice(tok.start).trimStart();
+      hint = 'Draw to insert';
+    } else {
+      prefix = item.content.slice(0, tok.end).trimEnd();
+      suffix = item.content.slice(tok.end).trimStart();
+      hint = 'Draw to insert';
+    }
+
+    sessionStrokes = [];
+    currentChunkDisplay = '';
+    currentDisplayLatex = '';
+    currentCommitLatex = '';
+    currentAlternatives = [];
+    currentSelectedIdx = 0;
+    lastPointCount = 0;
+
+    mode = {
+      kind: 'splicing',
+      targetId: item.id,
+      origin: spliceKind,
+      prefix,
+      suffix,
+      expectedContent: item.content,
+      anchor: { x: item.x, y: item.y, scale: item.scale || 1 },
+      color: item.color || deps.getColor(),
+      hideTarget: false,
+      hint,
+    };
+    syncOverlayForMode();
+    syncBar();
+  }
+
+  function runInspectQuickAction(action) {
+    if (mode.kind !== 'inspecting') return;
+    const item = deps.state.get(mode.targetId);
+    if (!item || item.deleted || item.type !== 'latex') {
+      clearSession(false);
       return;
     }
 
-    const placement = entry.isAppend
-      ? { wx: item.x, wy: item.y, scale: item.scale || 1 }
-      : computePlacementForLatex(alt.commit, entry.bounds);
+    const { latex: nextLatex, nextIdx } = applyTokenQuickAction(
+      item.content,
+      mode.tokens,
+      mode.selectedIdx,
+      action
+    );
+    if (!nextLatex.trim()) {
+      deps.onToast('Use raw editor (✎) to delete the entire equation');
+      return;
+    }
+
     isCommittingLocal = true;
     const saved = deps.onCommitLatex({
-      id: quickFixId,
+      id: item.id,
+      wx: item.x,
+      wy: item.y,
+      content: nextLatex,
+      mode: item.mode || 'math',
+      color: item.color || deps.getColor(),
+      scale: item.scale || 1,
+    });
+    isCommittingLocal = false;
+
+    if (saved) {
+      sessionCache.invalidate(saved.id);
+      deps.latexOverlay.flashCommitted(saved.id);
+      const nextTokens = tokenizeLatexTopLevel(saved.content);
+      if (nextTokens.length === 0) {
+        mode = { kind: 'idle' };
+      } else {
+        mode = {
+          kind: 'inspecting',
+          targetId: saved.id,
+          tokens: nextTokens,
+          selectedIdx: Math.min(nextIdx, nextTokens.length - 1),
+        };
+      }
+      syncOverlayForMode();
+      syncBar();
+    }
+  }
+
+  function startAppendSplice(targetId) {
+    const item = deps.state.get(targetId);
+    if (!item || item.deleted || item.type !== 'latex') return false;
+    mode = {
+      kind: 'splicing',
+      targetId: item.id,
+      origin: 'append',
+      prefix: item.content,
+      suffix: '',
+      expectedContent: item.content,
+      anchor: { x: item.x, y: item.y, scale: item.scale || 1 },
+      color: item.color || deps.getColor(),
+      hideTarget: false,
+      hint: 'Continuing…',
+    };
+    syncOverlayForMode();
+    return true;
+  }
+
+  // --- Quick-Fix Swap & Explicit Undo-Last-Chunk ---
+
+  function swapQuickFixAlternative(alt, idx) {
+    if (mode.kind !== 'quickfix') return;
+    const targetId = mode.targetId;
+    const entry = sessionCache.get(targetId);
+    const item = deps.state.get(targetId);
+    if (!entry || !sessionCache.isFreshForItem(entry, item)) {
+      mode = { kind: 'idle' };
+      syncBar();
+      return;
+    }
+
+    const placement = entry.isSplice
+      ? { wx: item.x, wy: item.y, scale: item.scale || 1 }
+      : computePlacementForLatex(alt.commit, entry.bounds);
+
+    isCommittingLocal = true;
+    const saved = deps.onCommitLatex({
+      id: targetId,
       wx: placement.wx,
       wy: placement.wy,
       content: alt.commit,
@@ -207,7 +451,7 @@ export function createMathInkTool(deps) {
     isCommittingLocal = false;
 
     if (saved) {
-      sessionCache.updateAfterSwap(quickFixId, {
+      sessionCache.updateAfterSwap(targetId, {
         content: saved.content,
         displayLatex: alt.display,
         selectedIdx: idx,
@@ -216,15 +460,15 @@ export function createMathInkTool(deps) {
         itemScale: saved.scale || 1,
       });
       deps.latexOverlay.flashCommitted(saved.id);
+      syncBar();
     }
   }
 
   /**
-   * Re-open a cached committed node back into live ghost-ink strokes (in-place edit of `entry.id`).
-   * @param {string} id
-   * @returns {boolean}
+   * Explicit Undo (`↩` / `Ctrl+Z`) right after commit/append: pops ONLY the last committed chunk
+   * back into live ghost-ink strokes, keeping any locked prefix/suffix solid!
    */
-  function reopenCommittedAsInk(id) {
+  function reopenLastChunkAsInk(id) {
     const entry = sessionCache.get(id);
     const item = deps.state.get(id);
     if (!entry || !sessionCache.isFreshForItem(entry, item) || entry.strokes.length === 0) {
@@ -239,215 +483,81 @@ export function createMathInkTool(deps) {
 
     // Consume lastCommittedId so undoing all re-opened strokes falls through to Board History Undo
     sessionCache.setLastCommittedId(null);
-    quickFixId = null;
     lastClearedStrokes = [];
-    editingId = item.id;
-    editingExpectedContent = item.content;
-    appendPrefixLatex = '';
-    appendTargetAnchor = null;
 
     sessionStrokes = aligned.map((pts) => makeDrawStroke(pts, item.color || deps.getColor()));
-    currentDisplayLatex = entry.displayLatex;
-    currentCommitLatex = entry.content;
     currentAlternatives = entry.alternatives.map((a) => ({ ...a }));
     currentSelectedIdx = entry.selectedIdx;
+    currentDisplayLatex = entry.displayLatex;
+    currentCommitLatex = entry.content;
+    currentChunkDisplay =
+      currentAlternatives[currentSelectedIdx]?.chipDisplay || entry.displayLatex;
     lastPointCount = entry.pointCount;
 
-    deps.latexOverlay.setContinuationId(null);
-    deps.latexOverlay.setHiddenId(editingId);
+    mode = {
+      kind: 'splicing',
+      targetId: item.id,
+      origin: entry.isSplice ? 'append' : 'reopen',
+      prefix: entry.splicePrefix,
+      suffix: entry.spliceSuffix,
+      expectedContent: item.content,
+      anchor: { x: item.x, y: item.y, scale: item.scale || 1 },
+      color: item.color || deps.getColor(),
+      hideTarget: !entry.isSplice,
+      hint: 'Editing last chunk',
+    };
+
+    syncOverlayForMode();
     syncCanvasGhostInk();
-    strip.update({
-      strokeCount: sessionStrokes.length,
-      canUndoClear: false,
-      canReopenLast: false,
-      quickFixMode: false,
-      continuing: true,
-      recognizing: false,
-      displayLatex: currentDisplayLatex,
-      alternatives: currentAlternatives,
-      selectedIdx: currentSelectedIdx,
-      nearCap: false,
-    });
+    syncBar();
     broadcastLiveDraft();
     return true;
   }
 
-  const strip = new MathInkStripUI(deps.stripRootEl, {
-    viewport: deps.viewport,
-    getTheme: deps.getTheme,
-    getColor: deps.getColor,
-    getKatex: deps.getKatex,
-    autoCommit: autoCommitEnabled,
-    onToggleAutoCommit(next) {
-      autoCommitEnabled = next;
-      deps.onAutoCommitChange?.(next);
-      deps.onToast(next ? 'Auto-place ON (new line places automatically)' : 'Auto-place OFF (tap ✓ to place)');
-    },
-    onSelectAlternative(alt, idx) {
-      if (sessionStrokes.length === 0 && quickFixId) {
-        swapQuickFixAlternative(alt, idx);
-        return;
-      }
-      if (debounceTimer) {
-        clearTimeout(debounceTimer);
-        debounceTimer = null;
-      }
-      needsRecognize = false;
-      recognizer.cancel();
-      currentSelectedIdx = idx;
-      currentDisplayLatex = alt.display;
-      currentCommitLatex = alt.commit;
-      strip.update({ recognizing: false, selectedIdx: idx });
-      broadcastLiveDraft();
-    },
-    onUndoStroke() {
-      undoLastInkStroke();
-    },
-    onClear() {
-      clearSession(true);
-    },
-    onEditRaw() {
-      openInEditor();
-    },
-    onCommit() {
-      void commitCurrent();
-    },
-  });
-
-  const recognizer = new MathInkRecognizer({
-    onStatus(info) {
-      strip.setModelStatus(info);
-    },
-  });
-
-  // Prevent zombie bar/ghost-ink when switching `mathink -> pan -> pen`
-  deps.bus.on('tool:change', ({ toolId }) => {
-    if (toolId === 'mathink' || toolId === 'pan') return;
-    if (!strip.isVisible() && sessionStrokes.length === 0 && !quickFixId) return;
-    finishAndHide();
-  });
-
-  // Keep LRU cache & in-place edits consistent with Undo/Redo, raw LaTeX edits, and remote peers
-  deps.bus.on('state:change', ({ source, items }) => {
-    if (isCommittingLocal || !items || items.length === 0) return;
-    let shouldRefreshIdle = false;
-    for (const it of items) {
-      if (!it) continue;
-
-      const cached = sessionCache.get(it.id);
-      if (cached && (it.deleted || it.content !== cached.content)) {
-        sessionCache.invalidate(it.id);
-        shouldRefreshIdle = true;
-      }
-
-      // If user performed another local board edit after committing Math Ink, clear
-      // "re-open last equation on Undo" so Ctrl+Z undoes the newer board action instead.
-      const last = sessionCache.getLastCommitted();
-      if (source === 'local' && last && it.id !== last.id) {
-        sessionCache.setLastCommittedId(null);
-        quickFixId = null;
-        shouldRefreshIdle = true;
-      }
-
-      if (it.id === quickFixId) {
-        if (it.deleted || !sessionCache.isFreshForItem(sessionCache.get(it.id), it)) {
-          quickFixId = null;
-          shouldRefreshIdle = true;
-        }
-      }
-
-      if (it.id === editingId && (it.deleted || it.content !== editingExpectedContent)) {
-        const wasAppend = Boolean(appendPrefixLatex);
-        resetContinuationState();
-        if (sessionStrokes.length > 0) {
-          deps.onToast('Equation modified externally — saving as new');
-          strip.update({ continuing: false });
-          if (wasAppend) {
-            scheduleRecognition();
-          }
-        }
-      }
-    }
-    if (shouldRefreshIdle && sessionStrokes.length === 0 && strip.isVisible()) {
-      syncIdleBarState();
-    }
-  });
-
-  function computeSessionBounds() {
-    const raw = sessionStrokes.map((s) => s.rawPoints);
-    if (activeStroke && activeStroke.shown) raw.push(activeStroke.rawPoints);
-    return computeStrokesBounds(raw);
-  }
-
-  function syncCanvasGhostInk() {
-    const items = sessionStrokes.map((s) => s.drawItem);
-    if (activeStroke && activeStroke.shown) items.push(activeStroke.drawItem);
-    deps.renderer.setLocalInkDraft(items.length > 0 ? items : null);
-  }
-
-  function broadcastLiveDraft() {
-    const bounds = computeSessionBounds();
-    if (!bounds || !currentDisplayLatex) {
-      deps.onLatexDraft(null);
-      return;
-    }
-    const placement = appendTargetAnchor
-      ? { wx: appendTargetAnchor.x, wy: appendTargetAnchor.y, scale: appendTargetAnchor.scale }
-      : computePlacementForLatex(currentDisplayLatex, bounds);
-    deps.onLatexDraft({
-      wx: placement.wx,
-      wy: placement.wy,
-      scale: placement.scale,
-      latex: currentDisplayLatex,
-      color: deps.getColor(),
-    });
-  }
+  // --- Recognition Pipeline ---
 
   function applyRecognitionResult(res) {
     needsRecognize = false;
     lastPointCount = res.pointCount || 0;
-
     const rawAlts = res.alternatives || [];
-    if (appendPrefixLatex) {
-      const mergedAlts = rawAlts.map((a) => ({
-        raw: joinContinuationLatex(appendPrefixLatex, a.raw),
-        display: joinContinuationLatex(appendPrefixLatex, a.display),
-        commit: joinContinuationLatex(appendPrefixLatex, a.commit),
+
+    if (mode.kind === 'splicing' && (mode.prefix || mode.suffix)) {
+      const { prefix, suffix } = mode;
+      currentChunkDisplay = res.displayLatex || '';
+      currentDisplayLatex = joinSpliceLatex(prefix, res.displayLatex || '', suffix);
+      currentCommitLatex = joinSpliceLatex(
+        prefix,
+        res.commitLatex || res.displayLatex || '',
+        suffix
+      );
+      // Keep fix chips compact: `chipDisplay` shows ONLY the new chunk, while `commit` splices full LaTeX!
+      currentAlternatives = rawAlts.map((a) => ({
+        raw: a.raw,
+        chipDisplay: a.display,
+        display: joinSpliceLatex(prefix, a.display, suffix),
+        commit: joinSpliceLatex(prefix, a.commit, suffix),
         logProb: a.logProb,
       }));
-      currentDisplayLatex = joinContinuationLatex(appendPrefixLatex, res.displayLatex || '');
-      currentCommitLatex = joinContinuationLatex(
-        appendPrefixLatex,
-        res.commitLatex || res.displayLatex || ''
-      );
-      currentAlternatives = mergedAlts;
     } else {
+      currentChunkDisplay = res.displayLatex || '';
       currentDisplayLatex = res.displayLatex || '';
       currentCommitLatex = res.commitLatex || currentDisplayLatex;
-      currentAlternatives = rawAlts;
+      currentAlternatives = rawAlts.map((a) => ({
+        ...a,
+        chipDisplay: a.display,
+      }));
     }
     currentSelectedIdx = 0;
 
     const nearCap = Boolean(res.maxPoints && lastPointCount >= res.maxPoints * 0.85);
     if (nearCap && !nearCapNotified) {
       nearCapNotified = true;
-      deps.onToast('Equation getting long — tap ✓ to place & continue');
+      deps.onToast('Chunk getting long — tap ✓ to place & continue');
     } else if (!nearCap) {
       nearCapNotified = false;
     }
 
-    strip.update({
-      strokeCount: sessionStrokes.length,
-      canUndoClear: false,
-      canReopenLast: false,
-      quickFixMode: false,
-      continuing: Boolean(editingId),
-      recognizing: false,
-      displayLatex: currentDisplayLatex,
-      alternatives: currentAlternatives,
-      selectedIdx: 0,
-      nearCap,
-    });
+    syncBar();
     broadcastLiveDraft();
   }
 
@@ -457,25 +567,22 @@ export function createMathInkTool(deps) {
       needsRecognize = false;
       nearCapNotified = false;
       lastPointCount = 0;
+      currentChunkDisplay = '';
       currentDisplayLatex = '';
       currentCommitLatex = '';
       currentAlternatives = [];
       currentSelectedIdx = 0;
-      resetContinuationState();
+      if (mode.kind === 'drawing' || (mode.kind === 'splicing' && (mode.origin === 'append' || mode.origin === 'reopen'))) {
+        mode = { kind: 'idle' };
+        syncOverlayForMode();
+      }
       deps.onLatexDraft(null);
-      syncIdleBarState();
+      syncBar();
       return;
     }
 
     needsRecognize = true;
-    strip.update({
-      strokeCount: sessionStrokes.length,
-      canUndoClear: false,
-      canReopenLast: false,
-      quickFixMode: false,
-      continuing: Boolean(editingId),
-      recognizing: true,
-    });
+    syncBar();
 
     const snapshot = sessionStrokes.map((s) => s.rawPoints.slice());
     debounceTimer = setTimeout(async () => {
@@ -486,113 +593,38 @@ export function createMathInkTool(deps) {
         applyRecognitionResult(res);
       } catch (err) {
         needsRecognize = false;
-        strip.update({ recognizing: false });
+        syncBar();
         deps.onToast(err?.message || 'Math recognition error');
       }
     }, RECOGNIZE_DEBOUNCE_MS);
   }
 
-  function undoLastInkStroke() {
-    if (sessionStrokes.length === 0) {
-      if (lastClearedStrokes.length > 0) {
-        sessionStrokes = lastClearedStrokes;
-        lastClearedStrokes = [];
-        quickFixId = null;
-        syncCanvasGhostInk();
-        scheduleRecognition();
-        deps.onToast('Restored cleared ink');
-        return true;
-      }
-      const lastFresh = getFreshLastCommitted();
-      if (lastFresh && reopenCommittedAsInk(lastFresh.id)) {
-        deps.onToast('Re-opened last equation as ink');
-        return true;
-      }
-      return false;
-    }
-    recognizer.cancel();
-    sessionStrokes.pop();
-    syncCanvasGhostInk();
-    scheduleRecognition();
-    return true;
-  }
+  // --- Commit / Undo / Clear ---
 
-  /**
-   * Clear current ghost-ink session. Stashes strokes when `allowUndo=true` so
-   * an accidental Clear tap can be undone with a single tap on Undo.
-   * Always unhides any re-hydrated node cleanly without mutating BoardState.
-   * @param {boolean} [allowUndo=false]
-   */
-  function clearSession(allowUndo = false) {
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
-    recognizer.cancel();
-    needsRecognize = false;
-    nearCapNotified = false;
-    lastPointCount = 0;
-
-    if (allowUndo && sessionStrokes.length > 0 && !editingId) {
-      lastClearedStrokes = sessionStrokes.slice();
-    } else if (!allowUndo) {
-      lastClearedStrokes = [];
-      if (sessionStrokes.length === 0) {
-        quickFixId = null;
-        sessionCache.setLastCommittedId(null);
-      }
-    } else if (sessionStrokes.length === 0) {
-      // Pressing Esc while idle dismisses quick-fix chips cleanly
-      quickFixId = null;
-    }
-
-    sessionStrokes = [];
-    activeStroke = null;
-    currentDisplayLatex = '';
-    currentCommitLatex = '';
-    currentAlternatives = [];
-    currentSelectedIdx = 0;
-    resetContinuationState();
-    syncCanvasGhostInk();
-    deps.onLatexDraft(null);
-    syncIdleBarState();
-
-    if (!isActiveTool) {
-      strip.hide();
-    }
-  }
-
-  /**
-   * Persist the current session's LaTeX to BoardState (either creating a new node or
-   * updating `editingId` in-place), matching scale & anchor to the drawn ink.
-   * @param {{ keepActiveStroke?: boolean, enableQuickFix?: boolean }} [opts]
-   */
   function persistCurrentSession(opts = {}) {
     const content = (currentCommitLatex || currentDisplayLatex).trim();
     const rawStrokes = sessionStrokes.map((s) => s.rawPoints);
     const inkBounds = computeStrokesBounds(rawStrokes);
     if (!content || !inkBounds) return null;
 
-    const targetId = editingId;
-    const isAppend = Boolean(appendPrefixLatex && appendTargetAnchor && targetId);
-    const placement = isAppend
-      ? {
-          wx: appendTargetAnchor.x,
-          wy: appendTargetAnchor.y,
-          scale: appendTargetAnchor.scale,
-        }
+    const isSplicing = mode.kind === 'splicing';
+    const targetId = isSplicing ? mode.targetId : null;
+    const isPatchSplice = Boolean(isSplicing && !mode.hideTarget);
+    const splicePrefix = isSplicing ? mode.prefix : '';
+    const spliceSuffix = isSplicing ? mode.suffix : '';
+
+    const placement = isPatchSplice
+      ? { wx: mode.anchor.x, wy: mode.anchor.y, scale: mode.anchor.scale }
       : computePlacementForLatex(content, inkBounds);
 
-    const savedStrokes = isAppend ? [] : rawStrokes;
-    const savedPointCount = isAppend ? 999 : lastPointCount;
+    const existingItem = targetId ? deps.state.get(targetId) : null;
+    const color = existingItem?.color || deps.getColor();
     const savedDisplay = currentDisplayLatex || content;
     const savedAlts = currentAlternatives.map((a) => ({ ...a }));
     const savedSelectedIdx = currentSelectedIdx;
+    const savedPointCount = lastPointCount;
     const savedActive = opts.keepActiveStroke ? activeStroke : null;
-    const existingItem = targetId ? deps.state.get(targetId) : null;
-    const color = existingItem?.color || deps.getColor();
 
-    // Clear active session & unhide before committing so overlay renders cleanly
     clearSession(false);
     if (savedActive) activeStroke = savedActive;
 
@@ -613,24 +645,25 @@ export function createMathInkTool(deps) {
     deps.latexOverlay.flashCommitted(saved.id);
     sessionCache.remember({
       id: saved.id,
-      strokes: savedStrokes,
+      strokes: rawStrokes,
       pointCount: savedPointCount,
       content: saved.content,
       displayLatex: savedDisplay,
+      splicePrefix,
+      spliceSuffix,
       alternatives: savedAlts,
       selectedIdx: savedSelectedIdx,
       itemX: saved.x,
       itemY: saved.y,
       itemScale: saved.scale || 1,
       bounds: inkBounds,
-      isAppend,
+      isSplice: isPatchSplice,
     });
 
     if (opts.enableQuickFix) {
-      quickFixId = saved.id;
-      syncIdleBarState();
-    } else {
-      quickFixId = null;
+      mode = { kind: 'quickfix', targetId: saved.id };
+      syncOverlayForMode();
+      syncBar();
     }
 
     return saved;
@@ -638,8 +671,6 @@ export function createMathInkTool(deps) {
 
   async function commitCurrent() {
     if (sessionStrokes.length === 0) return false;
-
-    // Flush pending recognition if user tapped ✓ or Enter <110ms after finishing a stroke
     if (debounceTimer || needsRecognize) {
       if (debounceTimer) {
         clearTimeout(debounceTimer);
@@ -655,7 +686,6 @@ export function createMathInkTool(deps) {
         // Fall through to best available recognition
       }
     }
-
     return Boolean(persistCurrentSession({ keepActiveStroke: false, enableQuickFix: true }));
   }
 
@@ -663,12 +693,78 @@ export function createMathInkTool(deps) {
     return Boolean(persistCurrentSession({ keepActiveStroke: true, enableQuickFix: false }));
   }
 
+  function undoLastInkStroke() {
+    if (mode.kind === 'inspecting') return false;
+    if (sessionStrokes.length === 0) {
+      if (mode.kind === 'splicing') return false;
+      if (lastClearedStrokes.length > 0) {
+        sessionStrokes = lastClearedStrokes;
+        lastClearedStrokes = [];
+        mode = { kind: 'drawing' };
+        syncOverlayForMode();
+        syncCanvasGhostInk();
+        scheduleRecognition();
+        deps.onToast('Restored cleared ink');
+        return true;
+      }
+      const lastFresh = getFreshLastCommitted();
+      if (lastFresh && reopenLastChunkAsInk(lastFresh.id)) {
+        deps.onToast(lastFresh.isSplice ? 'Re-opened last chunk as ink' : 'Re-opened last equation as ink');
+        return true;
+      }
+      return false;
+    }
+    recognizer.cancel();
+    sessionStrokes.pop();
+    syncCanvasGhostInk();
+    scheduleRecognition();
+    return true;
+  }
+
+  /** @param {boolean} [allowUndo=false] */
+  function clearSession(allowUndo = false) {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    recognizer.cancel();
+    needsRecognize = false;
+    nearCapNotified = false;
+    lastPointCount = 0;
+
+    if (allowUndo && sessionStrokes.length > 0 && mode.kind === 'drawing') {
+      lastClearedStrokes = sessionStrokes.slice();
+    } else if (!allowUndo) {
+      lastClearedStrokes = [];
+      if (sessionStrokes.length === 0) {
+        sessionCache.setLastCommittedId(null);
+      }
+    }
+
+    sessionStrokes = [];
+    activeStroke = null;
+    currentChunkDisplay = '';
+    currentDisplayLatex = '';
+    currentCommitLatex = '';
+    currentAlternatives = [];
+    currentSelectedIdx = 0;
+    mode = { kind: 'idle' };
+
+    syncOverlayForMode();
+    syncCanvasGhostInk();
+    deps.onLatexDraft(null);
+    syncBar();
+
+    if (!isActiveTool) {
+      strip.hide();
+    }
+  }
+
   function finishAndHide() {
     activeStroke = null;
     if (sessionStrokes.length > 0 && (currentCommitLatex || currentDisplayLatex).trim()) {
       persistCurrentSession({ keepActiveStroke: false, enableQuickFix: false });
     } else {
-      quickFixId = null;
       clearSession(false);
     }
     sessionCache.setLastCommittedId(null);
@@ -676,12 +772,11 @@ export function createMathInkTool(deps) {
   }
 
   function openInEditor() {
-    if (sessionStrokes.length === 0 && quickFixId) {
-      const item = deps.state.get(quickFixId);
+    if (mode.kind === 'inspecting' || mode.kind === 'quickfix') {
+      const item = deps.state.get(mode.targetId);
       if (item && !item.deleted && item.type === 'latex') {
         const targetId = item.id;
-        quickFixId = null;
-        syncIdleBarState();
+        clearSession(false);
         deps.onOpenLatexEditor({
           id: targetId,
           wx: item.x,
@@ -695,20 +790,19 @@ export function createMathInkTool(deps) {
     }
 
     const content = (currentCommitLatex || currentDisplayLatex).trim();
-    const bounds = computeSessionBounds();
-    if (!bounds) return;
+    const bounds = computeStrokesBounds(sessionStrokes.map((s) => s.rawPoints));
+    if (!bounds && mode.kind !== 'splicing') return;
 
-    const targetId = editingId;
+    const targetId = mode.kind === 'splicing' ? mode.targetId : null;
     const existingItem = targetId ? deps.state.get(targetId) : null;
-    const wx = existingItem ? existingItem.x : bounds.minX;
-    const wy = existingItem ? existingItem.y : bounds.minY;
+    const wx = existingItem ? existingItem.x : bounds ? bounds.minX : 0;
+    const wy = existingItem ? existingItem.y : bounds ? bounds.minY : 0;
     const color = existingItem?.color || deps.getColor();
     clearSession(false);
     deps.onOpenLatexEditor({ id: targetId, wx, wy, content, mode: 'math', color });
   }
 
   function resetForRoom() {
-    quickFixId = null;
     sessionCache.clear();
     clearSession(false);
     if (!isActiveTool) {
@@ -716,48 +810,12 @@ export function createMathInkTool(deps) {
     }
   }
 
-  /**
-   * Activate a deferred continuation target once the user's stroke moves >= 2.5px
-   * (so double-tapping a LaTeX node to open the editor never triggers continuation).
-   */
-  function activateContinuation(target) {
-    const item = deps.state.get(target.id);
-    if (!item || item.deleted || item.type !== 'latex') return;
-
-    if (target.mode === 'rehydrate') {
-      const entry = sessionCache.get(target.id);
-      if (entry && sessionCache.canRehydrate(entry, item)) {
-        const aligned = transformCachedStrokes(
-          entry.strokes,
-          { x: entry.itemX, y: entry.itemY, scale: entry.itemScale },
-          { x: item.x, y: item.y, scale: item.scale || 1 }
-        );
-        editingId = item.id;
-        editingExpectedContent = item.content;
-        appendPrefixLatex = '';
-        appendTargetAnchor = null;
-        sessionStrokes = aligned.map((pts) => makeDrawStroke(pts, item.color || deps.getColor()));
-        deps.latexOverlay.setContinuationId(null);
-        deps.latexOverlay.setHiddenId(editingId);
-        return;
-      }
-    }
-
-    // Append mode: lock existing LaTeX prefix and recognize only the new continuation strokes
-    editingId = item.id;
-    editingExpectedContent = item.content;
-    appendPrefixLatex = item.content;
-    appendTargetAnchor = { x: item.x, y: item.y, scale: item.scale || 1 };
-    deps.latexOverlay.setHiddenId(null);
-    deps.latexOverlay.setContinuationId(editingId);
-  }
-
-  /**
-   * Called by `ToolRegistry` right before opening `LatexEditorUI` via double-tap / `dblclick`
-   * so tap #1 never leaks a stray dot into `sessionStrokes`.
-   */
   function cancelTapDot() {
-    if (activeStroke?.activatedContinuation) {
+    if (mode.kind === 'inspecting') {
+      clearSession(false);
+      return;
+    }
+    if (activeStroke?.activatedAppend) {
       clearSession(false);
       return;
     }
@@ -780,6 +838,141 @@ export function createMathInkTool(deps) {
     syncCanvasGhostInk();
   }
 
+  // --- UI & Recognizer Wiring ---
+
+  const strip = new MathInkStripUI(deps.stripRootEl, {
+    viewport: deps.viewport,
+    getTheme: deps.getTheme,
+    getColor: deps.getColor,
+    getKatex: deps.getKatex,
+    autoCommit: autoCommitEnabled,
+    onToggleAutoCommit(next) {
+      autoCommitEnabled = next;
+      deps.onAutoCommitChange?.(next);
+      deps.onToast(next ? 'Auto-place ON (new line places automatically)' : 'Auto-place OFF (tap ✓ to place)');
+    },
+    onSelectAlternative(alt, idx) {
+      if (sessionStrokes.length === 0 && mode.kind === 'quickfix') {
+        swapQuickFixAlternative(alt, idx);
+        return;
+      }
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      needsRecognize = false;
+      recognizer.cancel();
+      currentSelectedIdx = idx;
+      currentChunkDisplay = alt.chipDisplay || alt.display;
+      currentDisplayLatex = alt.display;
+      currentCommitLatex = alt.commit;
+      syncBar();
+      broadcastLiveDraft();
+    },
+    onUndoStroke() {
+      undoLastInkStroke();
+    },
+    onClear() {
+      clearSession(true);
+    },
+    onEditRaw() {
+      openInEditor();
+    },
+    onCommit() {
+      void commitCurrent();
+    },
+    onInspectSelectToken(idx) {
+      if (mode.kind !== 'inspecting') return;
+      mode = { ...mode, selectedIdx: idx };
+      syncBar();
+    },
+    onInspectStartSplice(spliceKind) {
+      startSpliceFromInspect(spliceKind);
+    },
+    onInspectQuickAction(action) {
+      runInspectQuickAction(action);
+    },
+  });
+
+  const recognizer = new MathInkRecognizer({
+    onStatus(info) {
+      strip.setModelStatus(info);
+    },
+  });
+
+  // Prevent zombie bar/ghost-ink when switching `mathink -> pan -> pen`
+  deps.bus.on('tool:change', ({ toolId }) => {
+    if (toolId === 'mathink' || toolId === 'pan') return;
+    if (!strip.isVisible() && sessionStrokes.length === 0 && mode.kind === 'idle') return;
+    finishAndHide();
+  });
+
+  // Keep LRU cache, Token Inspect, and in-flight splices consistent with Undo/Redo & remote peers
+  deps.bus.on('state:change', ({ source, items }) => {
+    if (isCommittingLocal || !items || items.length === 0) return;
+    let shouldRefresh = false;
+
+    for (const it of items) {
+      if (!it) continue;
+
+      const cached = sessionCache.get(it.id);
+      if (cached && (it.deleted || it.content !== cached.content)) {
+        sessionCache.invalidate(it.id);
+        shouldRefresh = true;
+      }
+
+      const last = sessionCache.getLastCommitted();
+      if (source === 'local' && last && it.id !== last.id) {
+        sessionCache.setLastCommittedId(null);
+        if (mode.kind === 'quickfix') mode = { kind: 'idle' };
+        shouldRefresh = true;
+      }
+
+      if (mode.kind === 'quickfix' && it.id === mode.targetId) {
+        if (it.deleted || !sessionCache.isFreshForItem(sessionCache.get(it.id), it)) {
+          mode = { kind: 'idle' };
+          shouldRefresh = true;
+        }
+      } else if (mode.kind === 'inspecting' && it.id === mode.targetId) {
+        if (it.deleted) {
+          mode = { kind: 'idle' };
+          syncOverlayForMode();
+          shouldRefresh = true;
+        } else {
+          const nextTokens = tokenizeLatexTopLevel(it.content);
+          mode =
+            nextTokens.length > 0
+              ? {
+                  kind: 'inspecting',
+                  targetId: it.id,
+                  tokens: nextTokens,
+                  selectedIdx: Math.min(mode.selectedIdx, nextTokens.length - 1),
+                }
+              : { kind: 'idle' };
+          syncOverlayForMode();
+          shouldRefresh = true;
+        }
+      } else if (mode.kind === 'splicing' && it.id === mode.targetId) {
+        if (it.deleted || it.content !== mode.expectedContent) {
+          const hadContext = Boolean(mode.prefix || mode.suffix);
+          mode = sessionStrokes.length > 0 ? { kind: 'drawing' } : { kind: 'idle' };
+          syncOverlayForMode();
+          if (sessionStrokes.length > 0) {
+            deps.onToast('Equation modified externally — saving as new');
+            if (hadContext) scheduleRecognition();
+          }
+          shouldRefresh = true;
+        }
+      }
+    }
+
+    if (shouldRefresh && strip.isVisible()) {
+      syncBar();
+    }
+  });
+
+  // --- Tool Interface ---
+
   return {
     id: 'mathink',
     label: 'Math Ink',
@@ -790,14 +983,9 @@ export function createMathInkTool(deps) {
       isActiveTool = true;
       recognizer.preload();
       strip.show();
-      if (sessionStrokes.length === 0) syncIdleBarState();
+      syncBar();
     },
 
-    /**
-     * Switching to `pan` pauses Math Ink without committing your unfinished equation.
-     * Switching to any other tool commits recognized math cleanly and hides the bar.
-     * @param {string} [nextToolId]
-     */
     onDeactivate(nextToolId) {
       isActiveTool = false;
       activeStroke = null;
@@ -809,7 +997,6 @@ export function createMathInkTool(deps) {
     },
 
     onPointerDown(ev) {
-      strip.closeAlts();
       lastClearedStrokes = [];
 
       if (!isActiveTool) {
@@ -825,44 +1012,52 @@ export function createMathInkTool(deps) {
         } catch {
           // ignore storage restrictions
         }
-        deps.onToast('2 fingers to zoom · Scribble to erase · Double-tap math to edit');
+        deps.onToast('Tap any equation to patch · Draw at right edge to continue');
       }
 
       const id = makeId('ink');
       const pt = /** @type {[number, number]} */ ([round2(ev.wx), round2(ev.wy)]);
       const existingRaw = sessionStrokes.map((s) => s.rawPoints);
 
+      const canAutoCommitHere =
+        mode.kind === 'drawing' || (mode.kind === 'splicing' && mode.origin === 'append');
       const startsNewLine =
         autoCommitEnabled &&
+        canAutoCommitHere &&
         !debounceTimer &&
         !needsRecognize &&
         sessionStrokes.length > 0 &&
         Boolean((currentCommitLatex || currentDisplayLatex).trim()) &&
         shouldAutoCommitNewStroke(pt, existingRaw, deps.viewport.scale);
 
-      let continuationTarget = null;
-      if (sessionStrokes.length === 0) {
+      // Right-edge append check ONLY when idle/quickfix/inspecting (committed math stays solid!)
+      let appendTarget = null;
+      const isIdleForNewTarget =
+        sessionStrokes.length === 0 &&
+        (mode.kind === 'idle' || mode.kind === 'quickfix' || mode.kind === 'inspecting');
+      if (isIdleForNewTarget) {
         const candidates = deps.latexOverlay.getAllLatexBounds().map((c) => ({
           id: c.id,
           bounds: c.bounds,
           scale: c.item.scale || 1,
-          canRehydrate: sessionCache.canRehydrate(sessionCache.get(c.id), c.item),
         }));
-        continuationTarget = findContinuationTarget(pt, candidates, deps.viewport.scale);
+        appendTarget = findContinuationTarget(pt, candidates, deps.viewport.scale);
       }
 
-      // Defer drawing & state transitions until pointer moves >= threshold so pinch-zoom
-      // and double-tap-to-edit (higher 8px threshold on a `.latex-node`) never flicker or hide nodes.
+      const tapLatexId = isIdleForNewTarget ? ev.latexId || null : null;
+
       activeStroke = {
         id,
         rawPoints: [pt],
         startSx: ev.sx,
         startSy: ev.sy,
-        showThresholdPx: ev.latexId && continuationTarget ? 8 : 2.5,
+        showThresholdPx: tapLatexId ? 6 : 2.5,
         shown: false,
         startsNewLine,
-        continuationTarget,
-        activatedContinuation: false,
+        appendTarget,
+        activatedAppend: false,
+        tapLatexId,
+        tapWx: ev.wx,
         drawItem: {
           id,
           type: 'stroke',
@@ -882,16 +1077,21 @@ export function createMathInkTool(deps) {
         const threshold = activeStroke.showThresholdPx || 2.5;
         if (Math.hypot(ev.sx - activeStroke.startSx, ev.sy - activeStroke.startSy) >= threshold) {
           activeStroke.shown = true;
-          quickFixId = null;
 
           if (activeStroke.startsNewLine) {
             activeStroke.startsNewLine = false;
             autoCommitPreviousLine();
-          } else if (activeStroke.continuationTarget && sessionStrokes.length === 0) {
-            const target = activeStroke.continuationTarget;
-            activeStroke.continuationTarget = null;
-            activeStroke.activatedContinuation = true;
-            activateContinuation(target);
+            mode = { kind: 'drawing' };
+            syncOverlayForMode();
+          } else if (activeStroke.appendTarget && sessionStrokes.length === 0) {
+            const target = activeStroke.appendTarget;
+            activeStroke.appendTarget = null;
+            if (startAppendSplice(target.id)) {
+              activeStroke.activatedAppend = true;
+            }
+          } else if (mode.kind === 'idle' || mode.kind === 'quickfix' || mode.kind === 'inspecting') {
+            mode = { kind: 'drawing' };
+            syncOverlayForMode();
           } else if (debounceTimer) {
             clearTimeout(debounceTimer);
             debounceTimer = null;
@@ -919,26 +1119,40 @@ export function createMathInkTool(deps) {
       const finished = activeStroke;
       activeStroke = null;
 
-      // Ignore standalone < threshold taps when idle OR far outside the current equation
-      // so accidental touches / double-tap-to-edit never commit or spawn 1-pt dot equations.
-      if (!finished.shown && (sessionStrokes.length === 0 || finished.startsNewLine)) {
-        return;
+      // Single-tap on a committed equation while idle -> open modular Token Inspect!
+      if (!finished.shown) {
+        if (sessionStrokes.length === 0 && finished.tapLatexId) {
+          enterInspectMode(finished.tapLatexId, finished.tapWx);
+          return;
+        }
+        // Tapping empty space while inspecting closes Token Inspect cleanly
+        if (sessionStrokes.length === 0 && !finished.tapLatexId && mode.kind === 'inspecting') {
+          clearSession(false);
+          return;
+        }
+        // Ignore stray taps in empty space or far outside current equation
+        if (sessionStrokes.length === 0 || finished.startsNewLine) {
+          return;
+        }
       }
 
       if (finished.startsNewLine) {
         finished.startsNewLine = false;
         autoCommitPreviousLine();
-      }
-      if (finished.continuationTarget && sessionStrokes.length === 0) {
-        const target = finished.continuationTarget;
-        finished.continuationTarget = null;
-        activateContinuation(target);
+        mode = { kind: 'drawing' };
+        syncOverlayForMode();
+      } else if (finished.appendTarget && sessionStrokes.length === 0) {
+        const target = finished.appendTarget;
+        finished.appendTarget = null;
+        startAppendSplice(target.id);
+      } else if (mode.kind === 'idle' || mode.kind === 'quickfix' || mode.kind === 'inspecting') {
+        mode = { kind: 'drawing' };
+        syncOverlayForMode();
       }
 
       finished.shown = true;
-      quickFixId = null;
 
-      // Scale-invariant scribble-through erase gesture against existing strokes
+      // Scale-invariant scribble-through erase gesture against active ghost-ink strokes
       const existingRaw = sessionStrokes.map((s) => s.rawPoints);
       const eraseIndices = detectScribbleErase(finished.rawPoints, existingRaw, deps.viewport.scale);
       if (eraseIndices && eraseIndices.length > 0) {
@@ -953,16 +1167,13 @@ export function createMathInkTool(deps) {
       scheduleRecognition();
     },
 
-    // CRITICAL MOBILE RULE: cancel ONLY the current active stroke so 2-finger pinch-zoom
-    // works mid-equation without wiping your strokes OR stalling pending recognition!
-    // If this active stroke initiated continuation/re-hydration, revert it cleanly so
-    // no committed node is ever stranded hidden or haloed.
+    // Cancel ONLY the active stroke so 2-finger pinch-zoom works mid-equation cleanly
     onCancel() {
       if (!activeStroke) return;
       const wasShown = activeStroke.shown;
-      const startedContinuation = activeStroke.activatedContinuation;
+      const startedAppend = activeStroke.activatedAppend;
       activeStroke = null;
-      if (startedContinuation) {
+      if (startedAppend) {
         clearSession(false);
         return;
       }
@@ -978,7 +1189,9 @@ export function createMathInkTool(deps) {
       return (
         sessionStrokes.length > 0 ||
         lastClearedStrokes.length > 0 ||
-        Boolean(quickFixId) ||
+        mode.kind === 'inspecting' ||
+        mode.kind === 'splicing' ||
+        mode.kind === 'quickfix' ||
         Boolean(getFreshLastCommitted())
       );
     },

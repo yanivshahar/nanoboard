@@ -1,29 +1,29 @@
 /**
- * Ephemeral local LRU session cache for recently committed Math Ink nodes.
+ * Ephemeral local LRU session cache for the most recently committed Math Ink chunk per node.
  *
- * Keeps raw strokes & top-K alternatives purely in local RAM (never written to
+ * Keeps raw strokes & chunk-scoped top-K alternatives purely in local RAM (never written to
  * BoardState, localStorage, or E2EE MQTT sync packets) so users can:
- *   1. Continue an auto-committed equation seamlessly by drawing near it,
- *   2. Tap a fix chip right after auto-commit to swap LaTeX in-place,
- *   3. Tap Undo right after auto-commit to pop back into live ghost-ink strokes.
+ *   1. Tap a chunk-scoped fix chip right after commit/append to swap ONLY that chunk in-place,
+ *   2. Tap Undo (`↩` / `Ctrl+Z`) right after commit/append to pop ONLY that last chunk back into
+ *      live ghost-ink strokes (keeping any earlier committed prefix/suffix locked!).
  */
-
-export const REHYDRATE_POINT_BUDGET = 420;
 
 /**
  * @typedef {Object} CachedInkEntry
- * @property {string} id
- * @property {Array<Array<[number, number]>>} strokes Deep-cloned raw strokes
+ * @property {string} id Committed `LatexItem.id`
+ * @property {Array<Array<[number, number]>>} strokes Deep-cloned raw strokes for the last chunk only
  * @property {number} pointCount Last model resampled point count
- * @property {string} content Committed LaTeX string (used to detect external edits)
- * @property {string} displayLatex Display LaTeX string
- * @property {Array<{ raw: string, display: string, commit: string, logProb?: number }>} alternatives
+ * @property {string} content Full committed LaTeX string (used to detect external edits)
+ * @property {string} displayLatex Full display LaTeX string
+ * @property {string} splicePrefix Locked LaTeX prefix before the last chunk ('' for standalone)
+ * @property {string} spliceSuffix Locked LaTeX suffix after the last chunk ('' for standalone/append)
+ * @property {Array<{ raw: string, chipDisplay?: string, display: string, commit: string, logProb?: number }>} alternatives
  * @property {number} selectedIdx
  * @property {number} itemX Committed `LatexItem.x`
  * @property {number} itemY Committed `LatexItem.y`
  * @property {number} itemScale Committed `LatexItem.scale`
- * @property {{ minX: number, minY: number, maxX: number, maxY: number }} bounds Drawn ink bounds
- * @property {boolean} [isAppend] Whether this entry was committed via append mode (keep anchor/scale on fix-chip swap)
+ * @property {{ minX: number, minY: number, maxX: number, maxY: number }} bounds Drawn ink bounds for the chunk
+ * @property {boolean} isSplice Whether this commit updated an existing equation via append/replace/insert
  */
 
 export class InkSessionCache {
@@ -37,7 +37,7 @@ export class InkSessionCache {
   }
 
   /**
-   * Store or refresh a committed Math Ink node in the LRU cache.
+   * Store or refresh the latest committed chunk for a Math Ink node.
    * @param {CachedInkEntry} entry
    */
   remember(entry) {
@@ -48,16 +48,17 @@ export class InkSessionCache {
       pointCount: entry.pointCount || 0,
       content: entry.content || '',
       displayLatex: entry.displayLatex || entry.content || '',
+      splicePrefix: entry.splicePrefix || '',
+      spliceSuffix: entry.spliceSuffix || '',
       alternatives: (entry.alternatives || []).map((a) => ({ ...a })),
       selectedIdx: typeof entry.selectedIdx === 'number' ? entry.selectedIdx : 0,
       itemX: entry.itemX,
       itemY: entry.itemY,
       itemScale: entry.itemScale || 1,
       bounds: { ...entry.bounds },
-      isAppend: Boolean(entry.isAppend),
+      isSplice: Boolean(entry.isSplice),
     };
 
-    // Refresh LRU order
     this._entries.delete(cloned.id);
     this._entries.set(cloned.id, cloned);
     this._lastCommittedId = cloned.id;
@@ -92,7 +93,7 @@ export class InkSessionCache {
   }
 
   /**
-   * Update cached LaTeX + selected alternative after an in-place quick-fix chip swap.
+   * Update cached full LaTeX + selected alternative after an in-place quick-fix chip swap.
    * @param {string} id
    * @param {{ content: string, displayLatex: string, selectedIdx: number, itemX?: number, itemY?: number, itemScale?: number }} patch
    */
@@ -107,10 +108,7 @@ export class InkSessionCache {
     if (typeof patch.itemScale === 'number') entry.itemScale = patch.itemScale;
   }
 
-  /**
-   * Remove a node from the cache (e.g., deleted or edited via raw LaTeX / remote peer).
-   * @param {string} id
-   */
+  /** @param {string} id */
   invalidate(id) {
     this._entries.delete(id);
     if (this._lastCommittedId === id) {
@@ -118,7 +116,6 @@ export class InkSessionCache {
     }
   }
 
-  /** Clear all cached entries (e.g., on room switch). */
   clear() {
     this._entries.clear();
     this._lastCommittedId = null;
@@ -137,22 +134,6 @@ export class InkSessionCache {
         !item.deleted &&
         item.type === 'latex' &&
         item.content === entry.content
-    );
-  }
-
-  /**
-   * Whether a cached entry can safely be re-hydrated into raw strokes for BiGRU re-recognition
-   * without exceeding the 512-point model budget.
-   * @param {CachedInkEntry | null} entry
-   * @param {import('../model/types.js').BoardItem | null | undefined} item
-   * @param {number} [pointBudget=REHYDRATE_POINT_BUDGET]
-   * @returns {boolean}
-   */
-  canRehydrate(entry, item, pointBudget = REHYDRATE_POINT_BUDGET) {
-    return Boolean(
-      this.isFreshForItem(entry, item) &&
-        entry.strokes.length > 0 &&
-        entry.pointCount <= pointBudget
     );
   }
 }

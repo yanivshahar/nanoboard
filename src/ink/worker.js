@@ -6,7 +6,7 @@
 import { strokesToFeatures } from './features.js';
 import { parseNbinBundle, runInference } from './runtime.js';
 import { ctcPrefixBeamSearch, decodeTokenIds } from './decoder.js';
-import { sanitizeLiveLatex, scoreLatexSyntax } from './mathAst.js?v=7';
+import { sanitizeLiveLatex, scoreLatexSyntax } from './mathAst.js?v=8';
 
 /** @type {ReturnType<typeof parseNbinBundle> | null} */
 let model = null;

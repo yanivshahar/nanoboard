@@ -1,62 +1,56 @@
 # Math Ink — Feature Registry & Module Architecture
 
-This document is the single source of truth for **every user-facing Math Ink feature**, which module owns it, and the engineering invariants that keep `nanoboard` slim, modular, and regression-free as we iterate.
-
-> **Rule for future changes:** Whenever you add, change, or remove a Math Ink usability feature, update this registry and add/update a unit test in [tests/ink.test.js](../tests/ink.test.js).
+Concise source of truth for **every Math Ink feature**, its owner module(s), and invariants.
+> **Rule:** Update this table and [tests/ink.test.js](../tests/ink.test.js) whenever a Math Ink feature is added, changed, or removed.
 
 ---
 
 ## 1. Feature Registry
 
-| Feature | How to Use | Default / Persistence | Owner Module(s) |
+| Feature | User Flow | Default / Storage | Owner Module(s) |
 | :--- | :--- | :--- | :--- |
-| **Live streaming recognition** | Select **Math Ink (`M`)** and write anywhere on the board. Live KaTeX streams in the docked top bar; 0 KB model loaded until first use. | Lazy Web Worker + 2.88 MB INT8 NBIN bundle | [recognizer.js](../src/ink/recognizer.js), [worker.js](../src/ink/worker.js), [runtime.js](../src/ink/runtime.js) |
-| **Drawn-size & anchor matching** | Committing scales the KaTeX node to match your handwriting height/width (clamped `0.4×–4.0×`) and aligns it over your ink (compensating for `.latex-node` padding). | Always ON | [geometry.js](../src/ink/geometry.js) (`computeCommittedPlacement`), [latexOverlay.js](../src/renderer/latexOverlay.js) (`measureNaturalSize`), [actions.js](../src/core/actions.js) |
-| **Auto-commit on new line / jump** | Start a new line below or jump far away → previous equation commits automatically while your new stroke starts line 2. Protects lone flat fraction bars (`-`) and aligned limits/denominators. | **ON** (`Auto` toggle persisted in `localStorage`: `nanoboard:v1:mathInkAutoCommit`) | [geometry.js](../src/ink/geometry.js) (`shouldAutoCommitNewStroke`), [liveStrip.js](../src/ink/liveStrip.js), [storage.js](../src/sync/storage.js) |
-| **Continue / extend committed equations** | While idle in Math Ink, start drawing close to an existing equation: **re-hydrates** cached strokes in-place (if unedited & `≤ 420` pts) or **appends** (`existing + ' ' + new`) for long/older/edited equations. Shows soft dashed accent halo. | Always ON | [geometry.js](../src/ink/geometry.js) (`findContinuationTarget`, `transformCachedStrokes`), [sessionCache.js](../src/ink/sessionCache.js), [mathAst.js](../src/ink/mathAst.js) (`joinContinuationLatex`) |
-| **Always-visible fix chips & post-commit quick-fix** | Top-3 syntax-ranked alternatives show right beneath the top bar while drawing **and** stay active right after manual commit for 1-tap in-place swaps. | Always ON | [worker.js](../src/ink/worker.js), [mathAst.js](../src/ink/mathAst.js) (`scoreLatexSyntax`), [liveStrip.js](../src/ink/liveStrip.js) |
-| **Undo-back-to-ink** | Tap **Undo (`↩`)** or press `Ctrl+Z` right after placing/auto-committing an equation (when at 0 strokes) to pop it straight back into live ghost-ink strokes for stroke-level edits. | Always ON (only when equation was the latest local action) | [mathInkTool.js](../src/tools/mathInkTool.js) (`reopenCommittedAsInk`), [sessionCache.js](../src/ink/sessionCache.js) |
-| **Double-tap any equation to edit** | Double-tap (mobile) or double-click (desktop) any committed LaTeX node without leaving Math Ink to open `LatexEditorUI` (raw LaTeX, quick chips, color, Delete). Stray tap dots are suppressed. | Always ON | [toolRegistry.js](../src/tools/toolRegistry.js), [mathInkTool.js](../src/tools/mathInkTool.js) (`cancelTapDot`) |
-| **Scribble-through erase** | Zig-zag back-and-forth (`≥ 3` X reversals) over ghost-ink strokes to erase them without leaving Math Ink (zoom-invariant). | Always ON | [geometry.js](../src/ink/geometry.js) (`detectScribbleErase`) |
-| **Undoable Clear** | Tapping **Clear (`✕`)** stashes strokes locally so a single tap on **Undo (`↩`)** restores them. | Always ON | [mathInkTool.js](../src/tools/mathInkTool.js) (`clearSession`) |
-| **Mid-equation pinch-zoom & Pan pause** | 2-finger pinch-zoom works mid-equation without wiping ink; switching to **Pan (`H`)** pauses without committing; mobile shows bottom-left `− 100% +` zoom pill & bottom-right `Auto` pill. | Always ON | [mathInkTool.js](../src/tools/mathInkTool.js) (`onCancel`, `onDeactivate`), [liveStrip.js](../src/ink/liveStrip.js) |
-| **Remote peer live preview** | Ephemeral draft LaTeX + matched scale broadcasts to peers in the room while you write. | Always ON | [syncEngine.js](../src/sync/syncEngine.js) (`sendLatexDraft`), [latexOverlay.js](../src/renderer/latexOverlay.js) (`setRemoteDraft`) |
+| **Live streaming recognition** | Select **Math Ink (`M`)** and write anywhere. Lazy Web Worker loads the 2.88 MB INT8 model only on first use (0 KB at startup). | Lazy Worker | [recognizer.js](../src/ink/recognizer.js), [worker.js](../src/ink/worker.js), [runtime.js](../src/ink/runtime.js) |
+| **Honest tool-scoped cursors** | `Select (V)` shows move cursor; `Math Ink (M)` / `LaTeX (L)` show pointer on equations; `Pen` / `Pan` ignore equation pointer events; `Eraser` shows cell + danger hover. | Always ON | [toolRegistry.js](../src/tools/toolRegistry.js) (`dataset.tool`), [components.css](../styles/components.css) |
+| **Drawn-size & anchor matching** | Committing measures unscaled `.katex-html` offscreen and scales (`0.4×–4.0×`) + centers over drawn ink (handles flat `-`/`=`). | Always ON | [geometry.js](../src/ink/geometry.js) (`computeCommittedPlacement`), [latexOverlay.js](../src/renderer/latexOverlay.js) (`measureNaturalSize`), [actions.js](../src/core/actions.js) |
+| **`Auto` commit on new line / jump** | Start a new line below or jump far away → commits current equation (or append) automatically. Protects lone flat `-` fraction bars & aligned limits. | **ON** (`localStorage`: `nanoboard:v1:mathInkAutoCommit`); desktop inline, mobile bottom-right | [geometry.js](../src/ink/geometry.js) (`shouldAutoCommitNewStroke`), [liveStrip.js](../src/ink/liveStrip.js), [storage.js](../src/sync/storage.js) |
+| **Append-only line continuation** | Draw off a committed equation's **right edge** → committed math stays solid (soft dashed halo), recognizer runs **only on new strokes**, preview shows muted prefix + bright new chunk, **fix chips show only the new chunk**. | Always ON | [geometry.js](../src/ink/geometry.js) (`findContinuationTarget`), [mathAst.js](../src/ink/mathAst.js) (`joinSpliceLatex`), [liveStrip.js](../src/ink/liveStrip.js) |
+| **Modular Token Inspect & Splice** | **Single-tap** any committed equation in Math Ink → top bar shows tappable KaTeX token pills (pre-selected at tap X) + localized actions: **`+← Ink`**, **`Rewrite`**, **`Ink →+`** (chunk-scoped handwriting splice), **`⌫`** delete, and 1-tap symbols **`(` `)` `ẋ` `·` `−` `+`**. | Always ON | [mathAst.js](../src/ink/mathAst.js) (`tokenizeLatexTopLevel`, `applyTokenQuickAction`), [geometry.js](../src/ink/geometry.js) (`pickTokenIndexForTap`), [liveStrip.js](../src/ink/liveStrip.js) |
+| **Post-commit quick-fix & Undo-last-chunk** | Right after placing/appending, chunk-only fix chips stay active for 1-tap swaps, and **`↩` / `Ctrl+Z`** pops **only that last chunk** back into live ghost ink (never explodes an old equation). | Always ON (local RAM LRU) | [sessionCache.js](../src/ink/sessionCache.js), [mathInkTool.js](../src/tools/mathInkTool.js) (`reopenLastChunkAsInk`) |
+| **Double-tap raw LaTeX edit** | **Double-tap / double-click** any committed equation (or tap **`✎`**) to open `LatexEditorUI` directly without leaving Math Ink. | Always ON | [toolRegistry.js](../src/tools/toolRegistry.js), [mathInkTool.js](../src/tools/mathInkTool.js) (`cancelTapDot`) |
+| **Scribble-through erase & Undoable Clear** | Zig-zag (`≥ 3` X reversals) over active ghost ink to erase strokes; **Clear (`✕`)** / **`Esc`** stashes strokes so 1-tap Undo restores them. | Always ON | [geometry.js](../src/ink/geometry.js) (`detectScribbleErase`), [mathInkTool.js](../src/tools/mathInkTool.js) |
+| **Mid-equation pinch-zoom & Pan pause** | 2-finger pinch-zoom works mid-stroke; switching to **Pan (`H`)** pauses without committing; mobile shows bottom-left `− 100% +` zoom pill. | Always ON | [mathInkTool.js](../src/tools/mathInkTool.js), [liveStrip.js](../src/ink/liveStrip.js) |
 
 ---
 
-## 2. Module Boundaries & Dependency Flow
+## 2. State Machine & Module Map
 
-All Math Ink logic lives inside `src/ink/` with strict separation between **pure testable logic** (zero DOM/network), **Worker inference**, **UI component**, and **thin tool orchestration**:
+`mathInkTool.js` runs an explicit 5-state machine (`mode.kind`):
+- `idle` → ready to draw, append right-edge, or tap an equation
+- `drawing` → standalone ghost-ink equation
+- `inspecting` → `{ targetId, tokens, selectedIdx }` modular token bar
+- `splicing` → unified `{ targetId, origin, prefix, suffix, anchor }` engine powering **append** (`suffix=''`), **replace**, **insert-before/after**, and **Undo-last-chunk**
+- `quickfix` → `{ targetId }` post-commit chunk-only fix chips & Undo-last-chunk
 
 ```text
 src/ink/
-├── features.js      (pure) Raw strokes → 8-ch resampled Float32 features (mirrors Python)
-├── runtime.js       (pure) NBIN v1 parser + INT8-dequantized SubStrokeBiGRUCTC forward pass
+├── features.js      (pure) Strokes → 8-ch resampled Float32 features
+├── runtime.js       (pure) NBIN v1 parser + INT8 BiGRU CTC forward pass
 ├── decoder.js       (pure) CTC greedy & top-K prefix beam search
-├── mathAst.js       (pure) KaTeX slot sanitizer, operator prettifier, syntax beam scorer, continuation join
-├── geometry.js      (pure) Bounds, charH, auto-commit lanes, scale/anchor placement, continuation hysteresis, scribble erase
-├── sessionCache.js  (pure) Ephemeral local LRU memory (20 nodes) for strokes & alternatives
-├── worker.js        (worker) Lazy model loader (SHA-256 verified) + inference + syntax re-ranking
-├── recognizer.js    (client) Lazy Web Worker client with latest-wins queue & generation cancel()
-└── liveStrip.js     (UI) Docked 44px top bar, fix chips, mobile zoom pill, responsive Auto toggle
-
-src/tools/
-└── mathInkTool.js   (orchestrator) Connects pointer events to the modules above & tiny core hooks
+├── mathAst.js       (pure) Sanitizer, syntax scorer, AST tokenizer, splice joiner, quick token actions
+├── geometry.js      (pure) Bounds, auto-commit lanes, scale matching, append hysteresis, tap→token, scribble erase
+├── sessionCache.js  (pure) Local RAM LRU (20 entries) for last chunk strokes & alternatives
+├── worker.js        (worker) Lazy SHA-256 model loader + inference + syntax re-ranking
+├── recognizer.js    (client) Lazy Worker client (latest-wins + generation cancel)
+└── liveStrip.js     (UI) Docked 44px bar (live, splice context, token inspect), chunk chips, Auto & zoom pills
 ```
-
-### Core App Hooks (Kept Minimal by Design)
-- [src/core/actions.js](../src/core/actions.js): `commitLatex` accepts optional `scale` and `wx`/`wy` on update, and refuses to update deleted tombstones.
-- [src/renderer/latexOverlay.js](../src/renderer/latexOverlay.js): `measureNaturalSize`, `setHiddenId`, `setContinuationId`, `flashCommitted`, `getAllLatexBounds`.
-- [src/tools/toolRegistry.js](../src/tools/toolRegistry.js): Unified double-tap / `dblclick` + `cancelTapDot?.()`.
-- [src/sync/storage.js](../src/sync/storage.js): `loadMathInkAutoCommit` / `saveMathInkAutoCommit`.
 
 ---
 
-## 3. Core Engineering Invariants (Do Not Break)
+## 3. Invariants (Do Not Break)
 
-1. **0 KB startup tax:** Neither `model.bin` nor `worker.js` may be fetched until the user activates Math Ink (`M`).
-2. **Never store raw strokes inside synced `LatexItem`:** Raw ink stays in `InkSessionCache` (local RAM only, max 20 entries, cleared on room switch) so E2EE MQTT packets and `localStorage` stay tiny.
-3. **Non-oscillating hysteresis:** `findContinuationTarget` margins (`R ≤ 2.2h`, `V ≤ 0.65h`) MUST remain strictly tighter than `shouldAutoCommitNewStroke` (`R > 3.8h`, `V > 1.6h`) so a stroke cannot trigger auto-commit and immediately re-open the same node.
-4. **512-point BiGRU ceiling:** Re-hydration is only permitted when `pointCount ≤ 420` (`REHYDRATE_POINT_BUDGET`); longer equations automatically switch to **append mode** (`prefix + ' ' + suffix`).
-5. **Hide, never delete, while re-hydrating:** `latexOverlay.setHiddenId(id)` hides the committed node without mutating `BoardState` or `HistoryManager` until commit, so `Esc`/Cancel leaves the board untouched and commits create exactly 1 atomic undo step.
-6. **External/remote edit safety:** Any `state:change` modifying or deleting a cached node invalidates its cache entry; if the currently re-hydrated node changes externally, `editingId` detaches and saves as a new node instead of overwriting a peer's edit or resurrecting a tombstone.
+1. **0 KB startup tax:** Never load `worker.js` or `model.bin` until Math Ink (`M`) activates.
+2. **Committed math stays solid:** Drawing near or over a committed equation must **never** silently explode it into raw strokes; only explicit Undo (`↩`) re-opens the last chunk.
+3. **Never store raw strokes in synced `LatexItem`:** Keep strokes out of `BoardState` / MQTT / `localStorage` (raw strokes bloat sync packets and hit the 5 MB quota).
+4. **Chunk-only fix chips:** In `splicing` / `quickfix` modes, fix chips render `alt.chipDisplay` (only the new chunk), never the whole old equation.
+5. **Non-oscillating hysteresis:** Right-edge append (`R ≤ 2.2h`, `V ≤ 0.55h`) stays strictly tighter than auto-commit (`R > 3.8h`, `V > 1.6h`).
+6. **External/remote edit safety:** `state:change` invalidates stale cache entries, live-refreshes `inspecting` tokens, detaches `splicing` cleanly on external edits, and `actions.commitLatex` refuses to update deleted tombstones.

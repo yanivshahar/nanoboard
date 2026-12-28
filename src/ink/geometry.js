@@ -209,21 +209,21 @@ export function computeCommittedPlacement({
 }
 
 /**
- * Find an existing committed LaTeX node that a new idle stroke at `startPt` should continue.
+ * Find an existing committed LaTeX node whose right edge a new idle stroke at `startPt`
+ * should append to (chunk-scoped continuation — committed math stays solid & locked).
  *
- * Hysteresis invariant: continuation margins (`R <= 2.2h`, `V <= 0.65h`) are strictly tighter
+ * Hysteresis invariant: continuation margins (`R <= 2.2h`, `V <= 0.55h`) are strictly tighter
  * than `shouldAutoCommitNewStroke` (`R > 3.8h`, `V > 1.6h`) so an equation can never oscillate
- * between auto-committing and immediately re-opening.
+ * between auto-committing and immediately re-attaching.
  *
  * @param {[number, number]} startPt
  * @param {Array<{
  *   id: string,
  *   bounds: { minX: number, minY: number, maxX: number, maxY: number },
  *   scale?: number,
- *   canRehydrate: boolean,
  * }>} candidates
  * @param {number} [viewportScale=1]
- * @returns {{ id: string, mode: 'rehydrate' | 'append' } | null}
+ * @returns {{ id: string, mode: 'append' } | null}
  */
 export function findContinuationTarget(startPt, candidates, viewportScale = 1) {
   if (!startPt || !candidates || candidates.length === 0) return null;
@@ -240,37 +240,40 @@ export function findContinuationTarget(startPt, candidates, viewportScale = 1) {
     const nodeH = Math.max(1, b.maxY - b.minY);
     const charH = Math.max(22 / vScale, Math.min(90 / vScale, nodeH * 0.7));
 
-    if (c.canRehydrate) {
-      // Cached & under point budget: allow right-edge continuation AND close edits (sub/superscript)
-      const inRehydrate =
-        wx >= b.minX - 0.35 * charH &&
-        wx <= b.maxX + 2.2 * charH &&
-        wy >= b.minY - 0.65 * charH &&
-        wy <= b.maxY + 0.65 * charH;
-      if (!inRehydrate) continue;
-    } else {
-      // Uncached / edited / near 512-pt cap: right-edge baseline append only
-      const inAppend =
-        wx >= b.maxX - 0.3 * charH &&
-        wx <= b.maxX + 2.2 * charH &&
-        wy >= b.minY - 0.55 * charH &&
-        wy <= b.maxY + 0.55 * charH;
-      if (!inAppend) continue;
-    }
+    // Strictly right-edge baseline append lane (never explodes body strokes)
+    const inAppend =
+      wx >= b.maxX - 0.25 * charH &&
+      wx <= b.maxX + 2.2 * charH &&
+      wy >= b.minY - 0.55 * charH &&
+      wy <= b.maxY + 0.55 * charH;
+    if (!inAppend) continue;
 
-    const clampedX = Math.max(b.minX, Math.min(b.maxX, wx));
-    const clampedY = Math.max(b.minY, Math.min(b.maxY, wy));
-    const dx = wx - clampedX;
-    const dy = wy - clampedY;
+    const centerY = (b.minY + b.maxY) * 0.5;
+    const dx = wx - b.maxX;
+    const dy = wy - centerY;
     const distSq = dx * dx + dy * dy;
 
     if (distSq < bestDistSq) {
       bestDistSq = distSq;
-      best = { id: c.id, mode: c.canRehydrate ? 'rehydrate' : 'append' };
+      best = { id: c.id, mode: 'append' };
     }
   }
 
   return best;
+}
+
+/**
+ * Map a horizontal tap coordinate on a committed `.latex-node` to the nearest top-level token index.
+ * @param {number} tapWx
+ * @param {{ minX: number, maxX: number }} bounds
+ * @param {number} tokenCount
+ * @returns {number}
+ */
+export function pickTokenIndexForTap(tapWx, bounds, tokenCount) {
+  if (!bounds || tokenCount <= 1) return 0;
+  const width = Math.max(1, bounds.maxX - bounds.minX);
+  const ratio = Math.max(0, Math.min(0.9999, (tapWx - bounds.minX) / width));
+  return Math.floor(ratio * tokenCount);
 }
 
 /**

@@ -259,7 +259,7 @@
   border-radius: 6px;
   border: 1.5px solid transparent;
   transform-origin: 0 0;
-  cursor: move;
+  cursor: default;
   white-space: nowrap;
   line-height: 1.45;
   font-size: 20px;
@@ -276,8 +276,38 @@
   overflow-wrap: break-word;
 }
 
-.latex-node:hover {
-  border-color: color-mix(in srgb, var(--selection-stroke) 40%, transparent);
+/* Tool-scoped cursors & hover affordances (never promise move outside Select) */
+#board-stage[data-tool="select"] .latex-node {
+  cursor: move;
+}
+
+#board-stage[data-tool="select"] .latex-node:hover {
+  border-color: color-mix(in srgb, var(--selection-stroke) 45%, transparent);
+}
+
+#board-stage[data-tool="mathink"] .latex-node,
+#board-stage[data-tool="latex"] .latex-node {
+  cursor: pointer;
+}
+
+#board-stage[data-tool="mathink"] .latex-node:hover,
+#board-stage[data-tool="latex"] .latex-node:hover {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+#board-stage[data-tool="pen"] .latex-node,
+#board-stage[data-tool="pan"] .latex-node {
+  cursor: inherit;
+}
+
+#board-stage[data-tool="eraser"] .latex-node {
+  cursor: cell;
+}
+
+#board-stage[data-tool="eraser"] .latex-node:hover {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  background: var(--danger-bg);
 }
 
 .latex-node.is-selected {
@@ -909,6 +939,126 @@
   border-color: var(--accent);
   background: var(--ui-surface-active);
   color: var(--accent);
+}
+
+/* Splicing preview context (muted old math + bright live chunk) */
+.ink-splice-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ink-splice-muted {
+  opacity: 0.45;
+}
+
+.ink-splice-slot {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  min-height: 24px;
+}
+
+/* Modular Token Inspect strip inside top bar */
+.ink-token-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 0;
+}
+
+.ink-token-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-border);
+  background: var(--input-bg);
+  color: inherit;
+  font-size: 16px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.ink-token-pill .katex-display {
+  margin: 0;
+  display: inline-block;
+}
+
+.ink-token-pill .katex {
+  font-size: 0.9em;
+}
+
+.ink-token-pill:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.ink-token-pill.is-selected {
+  border-color: var(--accent);
+  background: var(--ui-surface-active);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* Token patch action & quick-symbol chips */
+.ink-patch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 28px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-solid);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ink-patch-btn:hover {
+  background: var(--ui-surface-hover);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.ink-patch-btn.is-primary {
+  border-color: var(--accent);
+  background: var(--ui-surface-active);
+  color: var(--accent);
+}
+
+.ink-patch-btn.is-danger {
+  color: var(--danger);
+}
+
+.ink-patch-btn.is-danger:hover {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+}
+
+.ink-patch-sym {
+  min-width: 28px;
+  padding: 2px 7px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.ink-patch-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--ui-border);
+  flex-shrink: 0;
+  margin: 0 1px;
 }
 
 /* Mobile-only compact bottom-left zoom capsule (desktop already has toolbar zoom + wheel) */

@@ -73,6 +73,7 @@ export class ToolRegistry {
     this._primaryPointerId = null;
     this._isPinching = false;
     this.activeToolId = id;
+    this.stageEl.dataset.tool = id;
     if (id !== 'select') {
       this.setSelectedId(null);
     }
@@ -381,8 +382,7 @@ export class ToolRegistry {
     if (mod && key === 'z') {
       e.preventDefault();
       const active = /** @type {any} */ (this.getActiveTool());
-      if (!e.shiftKey && active?.hasActiveInk?.()) {
-        active.undoLastInkStroke();
+      if (!e.shiftKey && active?.undoLastInkStroke?.()) {
         return;
       }
       if (e.shiftKey) {
