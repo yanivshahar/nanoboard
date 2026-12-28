@@ -6,7 +6,12 @@ import path from 'node:path';
 import { strokesToFeatures } from '../src/ink/features.js';
 import { parseNbinBundle, runInference } from '../src/ink/runtime.js';
 import { ctcGreedyDecode, ctcPrefixBeamSearch, decodeTokenIds } from '../src/ink/decoder.js';
-import { sanitizeLiveLatex, detectScribbleErase } from '../src/ink/mathAst.js';
+import {
+  sanitizeLiveLatex,
+  scoreLatexSyntax,
+  shouldAutoCommitNewStroke,
+  detectScribbleErase,
+} from '../src/ink/mathAst.js';
 
 const ASSETS_DIR = path.resolve('src/ink/assets');
 const VECTOR_CANDIDATES = [
@@ -166,4 +171,31 @@ test('detectScribbleErase recognizes zig-zag scratch-out over existing ink', () 
   ];
   assert.equal(detectScribbleErase(tinyScratch, tinyExisting, 1.0), null);
   assert.deepEqual(detectScribbleErase(tinyScratch, tinyExisting, 3.0), [0]);
+});
+
+test('scoreLatexSyntax demotes broken unary/script beams below valid math', () => {
+  assert.equal(scoreLatexSyntax('X_{1}'), 0);
+  assert.ok(scoreLatexSyntax('\\overline_{1}') < -5);
+  assert.ok(scoreLatexSyntax('\\overline{_{1}') < -4);
+  assert.ok(scoreLatexSyntax('X_{1}') > scoreLatexSyntax('\\overline_{1}'));
+});
+
+test('shouldAutoCommitNewStroke triggers on new line below but keeps integral limits/denominators', () => {
+  // Drawn equation on Line 1: y in [100..140], x in [50..200] (charH = 40)
+  const line1 = [
+    [[50, 100], [65, 140]],
+    [[80, 100], [95, 140]],
+    [[140, 100], [155, 140]],
+    [[180, 100], [200, 140]],
+  ];
+  // Subscript / denominator just below Line 1 (y = 160, 0.5*h below maxY) -> SAME equation
+  assert.equal(shouldAutoCommitNewStroke([205, 160], line1, 1.0), false);
+  // Lower limit of integral (y = 170, 0.75*h below maxY) -> SAME equation
+  assert.equal(shouldAutoCommitNewStroke([60, 170], line1, 1.0), false);
+  // Upper limit / exponent (y = 70, 0.75*h above minY) -> SAME equation
+  assert.equal(shouldAutoCommitNewStroke([205, 70], line1, 1.0), false);
+  // New line clearly below (y = 225, > 1.6*40 = 64 below 140) -> AUTO-COMMIT!
+  assert.equal(shouldAutoCommitNewStroke([55, 225], line1, 1.0), true);
+  // Far right on board (x = 400, > 3.8*40 = 152 past 200) -> AUTO-COMMIT!
+  assert.equal(shouldAutoCommitNewStroke([400, 120], line1, 1.0), true);
 });

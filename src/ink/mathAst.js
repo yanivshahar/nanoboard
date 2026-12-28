@@ -175,6 +175,130 @@ function _fillDanglingFrac(s, slot) {
   return s;
 }
 
+const UNARY_ARG_COMMANDS = new Set([
+  '\\overline',
+  '\\underline',
+  '\\hat',
+  '\\bar',
+  '\\vec',
+  '\\dot',
+  '\\tilde',
+  '\\mathbb',
+  '\\mathrm',
+  '\\mathbf',
+  '\\boldsymbol',
+  '\\sqrt',
+]);
+
+/**
+ * Score a raw CTC LaTeX beam for KaTeX structural validity (0 = clean, negative = broken).
+ * Demotes syntactically invalid beams like `\overline_{1}` or `{_{1}}` so valid runner-up
+ * beams like `X_{1}` automatically win rank #1.
+ *
+ * @param {string} rawLatex
+ * @returns {number}
+ */
+export function scoreLatexSyntax(rawLatex) {
+  const trimmed = (rawLatex || '').trim();
+  if (!trimmed) return -10;
+  const tokens = trimmed.match(TOKEN_RE) || [];
+  let penalty = 0;
+  let braceDepth = 0;
+  let matrixDepth = 0;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const next = i + 1 < tokens.length ? tokens[i + 1] : null;
+    const prev = i > 0 ? tokens[i - 1] : null;
+
+    if (tok === '{') {
+      braceDepth++;
+      if (next === '^' || next === '_') penalty -= 5.0; // invalid `{_{1}}` with no base
+    } else if (tok === '}') {
+      if (braceDepth <= 0) penalty -= 3.5; // stray excess `}`
+      else braceDepth--;
+    } else if (tok === '\\begin{matrix}') {
+      matrixDepth++;
+    } else if (tok === '\\end{matrix}') {
+      if (matrixDepth <= 0) penalty -= 4.0;
+      else matrixDepth--;
+    } else if (tok === '^' || tok === '_') {
+      if (prev === null || prev === '^' || prev === '_') penalty -= 5.0;
+      if (next === null || next === '^' || next === '_' || next === '}') penalty -= 4.0;
+    } else if (UNARY_ARG_COMMANDS.has(tok)) {
+      // Unary accent/style commands MUST be followed by `{...}` or a valid operand, never `^`/`_`/`}`
+      if (next === null || next === '^' || next === '_' || next === '}') {
+        penalty -= 6.0;
+      }
+    } else if (tok === '\\frac') {
+      if (next === null || next === '^' || next === '_' || next === '}') {
+        penalty -= 5.0;
+      }
+    }
+  }
+
+  // Minor penalty for unclosed `{` (common mid-stroke while still drawing)
+  if (braceDepth > 0) penalty -= 0.6 * braceDepth;
+  if (matrixDepth > 0) penalty -= 1.0 * matrixDepth;
+  return penalty;
+}
+
+/**
+ * Determine whether a new stroke starting at `[wx, wy]` lands clearly outside the
+ * current equation lane (e.g., starting a new line below or jumping to a distant spot),
+ * signaling that the current equation should auto-commit onto the board.
+ *
+ * Carefully avoids false triggers on `\int_a^b` limits, `\frac` denominators, and exponents.
+ *
+ * @param {[number, number]} startPt
+ * @param {Array<Array<[number, number]>>} existingStrokes
+ * @param {number} [viewportScale=1]
+ * @returns {boolean}
+ */
+export function shouldAutoCommitNewStroke(startPt, existingStrokes, viewportScale = 1) {
+  if (!startPt || !existingStrokes || existingStrokes.length === 0) return false;
+  const scale = Math.max(0.15, viewportScale || 1);
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const tallHeights = [];
+
+  for (let i = 0; i < existingStrokes.length; i++) {
+    const s = existingStrokes[i];
+    if (!s || s.length === 0) continue;
+    const b = strokeBounds(s);
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+    if (b.h > 0 && b.h >= 0.25 * b.w) {
+      tallHeights.push(b.h);
+    }
+  }
+
+  if (!Number.isFinite(minX)) return false;
+
+  let charH;
+  if (tallHeights.length >= 2) {
+    tallHeights.sort((a, b) => a - b);
+    const mid = tallHeights.length >> 1;
+    charH = tallHeights.length % 2 === 1 ? tallHeights[mid] : 0.5 * (tallHeights[mid - 1] + tallHeights[mid]);
+  } else {
+    charH = Math.max(maxY - minY, 28 / scale);
+  }
+  // Clamp charH to reasonable screen-relative bounds so a tiny dot or huge integral stays sane
+  charH = Math.max(24 / scale, Math.min(110 / scale, charH));
+
+  const [wx, wy] = startPt;
+  if (wy > maxY + 1.6 * charH) return true; // clearly a new line below
+  if (wy < minY - 1.8 * charH) return true; // clearly a new line above
+  if (wx > maxX + 3.8 * charH) return true; // far to the right
+  if (wx < minX - 2.5 * charH) return true; // far to the left
+  return false;
+}
+
 /**
  * Compute bounding box of a raw stroke `Array<[x, y]>`.
  * @param {Array<[number, number]>} pts

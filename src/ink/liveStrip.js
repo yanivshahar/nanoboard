@@ -33,7 +33,6 @@ export class MathInkStripUI {
     this.deps = deps;
 
     this._visible = false;
-    this._altsOpen = false;
     this._status = { state: 'idle', progress: 0, error: '' };
     this._displayLatex = '';
     this._alternatives = [];
@@ -43,6 +42,7 @@ export class MathInkStripUI {
     this._recognizing = false;
     this._nearCap = false;
     this._lastPreviewKey = '';
+    this._lastAltsKey = '';
 
     this._buildDom();
   }
@@ -57,7 +57,6 @@ export class MathInkStripUI {
         <div class="ink-bar-preview" id="ink-preview">
           <span class="ink-strip-hint">Draw math…</span>
         </div>
-        <button type="button" class="ink-alt-toggle hidden" id="ink-alt-toggle" title="Other interpretations" aria-expanded="false"></button>
         <div class="toolbar-divider"></div>
         <div class="ink-bar-actions">
           <button type="button" class="ink-icon-btn" id="ink-undo" title="Undo stroke (Ctrl+Z)" aria-label="Undo last stroke">${BAR_ICONS.undo}</button>
@@ -66,7 +65,7 @@ export class MathInkStripUI {
           <button type="button" class="ink-icon-btn ink-icon-primary" id="ink-place" title="Place equation (Enter)" aria-label="Place equation">${BAR_ICONS.check}</button>
         </div>
       </div>
-      <div class="ink-alts-popover hidden" id="ink-alts" role="listbox" aria-label="Alternative interpretations"></div>
+      <div class="ink-alts-strip hidden" id="ink-alts" role="listbox" aria-label="Alternative interpretations"></div>
     `;
 
     // Compact bottom-left zoom capsule (mobile only via CSS; desktop already has toolbar zoom + wheel)
@@ -86,7 +85,6 @@ export class MathInkStripUI {
     this._zoomPill.addEventListener('pointerdown', stopPtr);
 
     this._previewEl = /** @type {HTMLElement} */ (this.rootEl.querySelector('#ink-preview'));
-    this._altToggleBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-alt-toggle'));
     this._altsEl = /** @type {HTMLElement} */ (this.rootEl.querySelector('#ink-alts'));
     this._undoBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-undo'));
     this._clearBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-clear'));
@@ -94,10 +92,6 @@ export class MathInkStripUI {
     this._placeBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-place'));
     this._zoomPctBtn = /** @type {HTMLButtonElement} */ (this._zoomPill.querySelector('#ink-zoom-reset'));
 
-    this._altToggleBtn.addEventListener('click', () => {
-      this._altsOpen = !this._altsOpen;
-      this._syncAltsPopover();
-    });
     this._undoBtn.addEventListener('click', () => this.deps.onUndoStroke());
     this._clearBtn.addEventListener('click', () => this.deps.onClear());
     this._editBtn.addEventListener('click', () => this.deps.onEditRaw());
@@ -124,7 +118,6 @@ export class MathInkStripUI {
 
   hide() {
     this._visible = false;
-    this._altsOpen = false;
     this.rootEl.classList.add('hidden');
     this._zoomPill.classList.add('hidden');
     document.body.classList.remove('math-ink-active');
@@ -135,9 +128,7 @@ export class MathInkStripUI {
   }
 
   closeAlts() {
-    if (!this._altsOpen) return;
-    this._altsOpen = false;
-    this._syncAltsPopover();
+    // No-op: fix chips stay visibly docked below the top bar whenever alternatives exist
   }
 
   syncZoom() {
@@ -175,7 +166,6 @@ export class MathInkStripUI {
     if (typeof patch.displayLatex === 'string') this._displayLatex = patch.displayLatex;
     if (Array.isArray(patch.alternatives)) {
       this._alternatives = patch.alternatives;
-      if (this._alternatives.length <= 1) this._altsOpen = false;
     }
     if (typeof patch.selectedIdx === 'number') this._selectedIdx = patch.selectedIdx;
     if (typeof patch.nearCap === 'boolean') this._nearCap = patch.nearCap;
@@ -210,14 +200,8 @@ export class MathInkStripUI {
 
     this._previewEl.classList.toggle('is-recognizing', this._recognizing && this._status.state === 'ready');
 
-    // 2. On-demand alternatives trigger
-    const hasAlts = this._alternatives.length > 1 && this._strokeCount > 0;
-    this._altToggleBtn.classList.toggle('hidden', !hasAlts);
-    if (hasAlts) {
-      const count = Math.min(3, this._alternatives.length);
-      this._altToggleBtn.textContent = `▾${count}`;
-    }
-    this._syncAltsPopover();
+    // 2. Always-visible slim fix chips directly beneath the bar when >1 alternative exists
+    this._syncAltsStrip();
 
     // 3. Button states (Undo stays enabled right after Clear so accidental clears are 1-tap reversible!)
     const hasStrokes = this._strokeCount > 0;
@@ -229,20 +213,26 @@ export class MathInkStripUI {
     this._placeBtn.classList.toggle('is-near-cap', this._nearCap && hasStrokes);
   }
 
-  _syncAltsPopover() {
-    const show = this._altsOpen && this._alternatives.length > 1 && this._strokeCount > 0;
-    this._altToggleBtn.setAttribute('aria-expanded', String(show));
-    this._altToggleBtn.classList.toggle('is-active', show);
+  _syncAltsStrip() {
+    const show = this._alternatives.length > 1 && this._strokeCount > 0;
     this._altsEl.classList.toggle('hidden', !show);
     if (!show) {
-      this._altsEl.innerHTML = '';
+      if (this._lastAltsKey !== '') {
+        this._lastAltsKey = '';
+        this._altsEl.innerHTML = '';
+      }
       return;
     }
 
     const katex = this.deps.getKatex();
+    const topAlts = this._alternatives.slice(0, 3);
+    const altsKey = `${Boolean(katex)}|${this._selectedIdx}|${topAlts.map((a) => a.display).join('||')}`;
+    if (altsKey === this._lastAltsKey) return;
+    this._lastAltsKey = altsKey;
+
     this._altsEl.innerHTML = '';
-    for (let i = 0; i < Math.min(3, this._alternatives.length); i++) {
-      const alt = this._alternatives[i];
+    for (let i = 0; i < topAlts.length; i++) {
+      const alt = topAlts[i];
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `ink-alt-pill${i === this._selectedIdx ? ' is-active' : ''}`;
@@ -251,7 +241,6 @@ export class MathInkStripUI {
       btn.addEventListener('click', () => {
         this._selectedIdx = i;
         this._displayLatex = alt.display;
-        this._altsOpen = false;
         this.deps.onSelectAlternative(alt);
         this.render();
       });

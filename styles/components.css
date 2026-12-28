@@ -715,27 +715,6 @@
   font-family: var(--font-mono);
 }
 
-.ink-alt-toggle {
-  height: 30px;
-  padding: 0 7px;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--radius-pill);
-  background: var(--chip-bg);
-  color: var(--ink-primary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  flex-shrink: 0;
-  touch-action: none;
-}
-
-.ink-alt-toggle.is-active {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--ui-surface-active);
-}
-
 .ink-bar-actions {
   display: inline-flex;
   align-items: center;
@@ -806,30 +785,30 @@
   box-shadow: 0 0 0 2.5px var(--warning);
 }
 
-.ink-alts-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
+.ink-alts-strip {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 5px;
   overflow-x: auto;
-  padding: 6px 8px;
-  background: var(--ui-surface-solid);
-  border: 1px solid var(--ui-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--ui-shadow);
-  scrollbar-width: thin;
+  margin-top: 5px;
+  padding: 0 2px;
+  scrollbar-width: none;
   touch-action: pan-x;
 }
 
+.ink-alts-strip::-webkit-scrollbar {
+  display: none;
+}
+
 .ink-alt-pill {
-  padding: 4px 10px;
+  padding: 2px 9px;
+  min-height: 28px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--ui-border);
-  background: var(--chip-bg);
+  background: var(--ui-surface-solid);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
   color: var(--ink-primary);
-  font-size: 14px;
+  font-size: 13.5px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -840,13 +819,18 @@
   display: inline-block;
 }
 
+.ink-alt-pill .katex {
+  font-size: 0.9em;
+}
+
 .ink-alt-pill:hover {
-  background: var(--chip-hover);
+  background: var(--ui-surface-hover);
 }
 
 .ink-alt-pill.is-active {
   border-color: var(--accent);
   background: var(--ui-surface-active);
+  color: var(--accent);
 }
 
 /* Mobile-only compact bottom-left zoom capsule (desktop already has toolbar zoom + wheel) */

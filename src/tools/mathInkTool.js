@@ -1,6 +1,6 @@
-import { MathInkRecognizer } from '../ink/recognizer.js?v=5';
-import { MathInkStripUI } from '../ink/liveStrip.js?v=5';
-import { detectScribbleErase } from '../ink/mathAst.js?v=5';
+import { MathInkRecognizer } from '../ink/recognizer.js?v=6';
+import { MathInkStripUI } from '../ink/liveStrip.js?v=6';
+import { detectScribbleErase, shouldAutoCommitNewStroke } from '../ink/mathAst.js?v=6';
 import { makeId, round2 } from '../core/id.js';
 
 const RECOGNIZE_DEBOUNCE_MS = 110;
@@ -294,6 +294,39 @@ export function createMathInkTool(deps) {
     return true;
   }
 
+  /**
+   * Synchronously commit the current recognized equation onto the board while keeping
+   * an already-started `activeStroke` alive as stroke #1 of the next line/equation.
+   */
+  function autoCommitPreviousLine() {
+    const content = (currentCommitLatex || currentDisplayLatex).trim();
+    if (!content || sessionStrokes.length === 0) return false;
+
+    // Bounds of ONLY the completed previous-line strokes (excluding activeStroke!)
+    let minX = Infinity;
+    let minY = Infinity;
+    for (const s of sessionStrokes) {
+      for (const pt of s.rawPoints) {
+        if (pt[0] < minX) minX = pt[0];
+        if (pt[1] < minY) minY = pt[1];
+      }
+    }
+    if (!Number.isFinite(minX)) return false;
+
+    const savedActive = activeStroke;
+    clearSession(false);
+    activeStroke = savedActive;
+    deps.onCommitLatex({
+      id: null,
+      wx: minX,
+      wy: minY,
+      content,
+      mode: 'math',
+      color: deps.getColor(),
+    });
+    return true;
+  }
+
   function finishAndHide() {
     activeStroke = null;
     const content = (currentCommitLatex || currentDisplayLatex).trim();
@@ -375,12 +408,19 @@ export function createMathInkTool(deps) {
       // or cancels pending recognition.
       const id = makeId('ink');
       const pt = /** @type {[number, number]} */ ([round2(ev.wx), round2(ev.wy)]);
+      const existingRaw = sessionStrokes.map((s) => s.rawPoints);
+      const startsNewLine =
+        sessionStrokes.length > 0 &&
+        Boolean((currentCommitLatex || currentDisplayLatex).trim()) &&
+        shouldAutoCommitNewStroke(pt, existingRaw, deps.viewport.scale);
+
       activeStroke = {
         id,
         rawPoints: [pt],
         startSx: ev.sx,
         startSy: ev.sy,
         shown: false,
+        startsNewLine,
         drawItem: {
           id,
           type: 'stroke',
@@ -399,7 +439,10 @@ export function createMathInkTool(deps) {
       if (!activeStroke.shown) {
         if (Math.hypot(ev.sx - activeStroke.startSx, ev.sy - activeStroke.startSy) >= 2.5) {
           activeStroke.shown = true;
-          if (debounceTimer) {
+          if (activeStroke.startsNewLine) {
+            activeStroke.startsNewLine = false;
+            autoCommitPreviousLine();
+          } else if (debounceTimer) {
             clearTimeout(debounceTimer);
             debounceTimer = null;
           }
@@ -423,6 +466,10 @@ export function createMathInkTool(deps) {
 
     onPointerUp() {
       if (!activeStroke) return;
+      if (activeStroke.startsNewLine) {
+        activeStroke.startsNewLine = false;
+        autoCommitPreviousLine();
+      }
       const finished = activeStroke;
       finished.shown = true;
       activeStroke = null;

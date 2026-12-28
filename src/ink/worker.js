@@ -6,7 +6,7 @@
 import { strokesToFeatures } from './features.js';
 import { parseNbinBundle, runInference } from './runtime.js';
 import { ctcPrefixBeamSearch, decodeTokenIds } from './decoder.js';
-import { sanitizeLiveLatex } from './mathAst.js';
+import { sanitizeLiveLatex, scoreLatexSyntax } from './mathAst.js?v=6';
 
 /** @type {ReturnType<typeof parseNbinBundle> | null} */
 let model = null;
@@ -140,16 +140,24 @@ self.addEventListener('message', async (ev) => {
       const beamWidth = Math.max(1, Math.min(8, msg.beamWidth || 5));
       const beams = ctcPrefixBeamSearch(logits, tOut, vocabSize, beamWidth, m.blankId);
 
-      // Deduplicate sanitized alternatives while preserving beam probability order
+      // Re-rank beams with structural LaTeX syntax scoring so valid math (`X_{1}`)
+      // beats broken CTC outputs (`\overline_{1}`), then deduplicate.
+      const ranked = beams
+        .map((b) => {
+          const raw = decodeTokenIds(b.ids, m.vocab);
+          const syntaxPenalty = scoreLatexSyntax(raw);
+          return { raw, logProb: b.logProb, rankScore: b.logProb + syntaxPenalty };
+        })
+        .sort((a, b) => b.rankScore - a.rankScore);
+
       const seen = new Set();
       const alternatives = [];
-      for (const b of beams) {
-        const raw = decodeTokenIds(b.ids, m.vocab);
-        const display = sanitizeLiveLatex(raw, { showSlots: true, prettifyOps: true });
-        const cleanCommit = sanitizeLiveLatex(raw, { showSlots: false, prettifyOps: true });
+      for (const item of ranked) {
+        const display = sanitizeLiveLatex(item.raw, { showSlots: true, prettifyOps: true });
+        const cleanCommit = sanitizeLiveLatex(item.raw, { showSlots: false, prettifyOps: true });
         if (!display || seen.has(display)) continue;
         seen.add(display);
-        alternatives.push({ raw, display, commit: cleanCommit || display, logProb: b.logProb });
+        alternatives.push({ raw: item.raw, display, commit: cleanCommit || display, logProb: item.logProb });
         if (alternatives.length >= 4) break;
       }
 
