@@ -220,18 +220,18 @@ export class ToolRegistry {
 
     const toolEv = this._makeToolEvent(e);
 
-    // Quick touch double-tap on a LaTeX node opens editor immediately (except when drawing or erasing)
+    // Quick touch double-tap on a LaTeX node opens editor immediately (except when erasing)
     if (
       e.pointerType !== 'mouse' &&
       toolEv.latexId &&
       !toolEv.isResizeHandle &&
       !toolEv.isWidthHandle &&
-      this.activeToolId !== 'eraser' &&
-      this.activeToolId !== 'mathink'
+      this.activeToolId !== 'eraser'
     ) {
       const now = Date.now();
       if (this._lastLatexTap.id === toolEv.latexId && now - this._lastLatexTap.time < 340) {
         this._lastLatexTap = { id: null, time: 0 };
+        this.getActiveTool()?.cancelTapDot?.();
         this.deps.onOpenLatexNode(toolEv.latexId);
         return;
       }
@@ -355,6 +355,7 @@ export class ToolRegistry {
     const latexEl = target ? target.closest('.latex-node') : null;
     if (latexEl && latexEl.dataset.id) {
       e.preventDefault();
+      this.getActiveTool()?.cancelTapDot?.();
       this.deps.onOpenLatexNode(latexEl.dataset.id);
     }
   }
@@ -417,7 +418,7 @@ export class ToolRegistry {
     } else if (key === 'escape') {
       const active = /** @type {any} */ (this.getActiveTool());
       if (active?.hasActiveInk?.()) {
-        active.clearSession();
+        active.clearSession(true);
       } else {
         this.setSelectedId(null);
       }

@@ -9,9 +9,16 @@ import { ctcGreedyDecode, ctcPrefixBeamSearch, decodeTokenIds } from '../src/ink
 import {
   sanitizeLiveLatex,
   scoreLatexSyntax,
+  joinContinuationLatex,
+} from '../src/ink/mathAst.js';
+import {
   shouldAutoCommitNewStroke,
   detectScribbleErase,
-} from '../src/ink/mathAst.js';
+  computeCommittedPlacement,
+  findContinuationTarget,
+  transformCachedStrokes,
+} from '../src/ink/geometry.js';
+import { InkSessionCache } from '../src/ink/sessionCache.js';
 
 const ASSETS_DIR = path.resolve('src/ink/assets');
 const VECTOR_CANDIDATES = [
@@ -198,4 +205,80 @@ test('shouldAutoCommitNewStroke triggers on new line below but keeps integral li
   assert.equal(shouldAutoCommitNewStroke([55, 225], line1, 1.0), true);
   // Far right on board (x = 400, > 3.8*40 = 152 past 200) -> AUTO-COMMIT!
   assert.equal(shouldAutoCommitNewStroke([400, 120], line1, 1.0), true);
+
+  // Drawing a wide fraction bar `-` first must NOT auto-commit when drawing numerator/denominator
+  const fracBar = [[[100, 120], [220, 122]]];
+  assert.equal(shouldAutoCommitNewStroke([150, 75], fracBar, 1.0), false);
+  assert.equal(shouldAutoCommitNewStroke([150, 165], fracBar, 1.0), false);
+});
+
+test('computeCommittedPlacement matches drawn scale, handles flat symbols, and compensates padding', () => {
+  // Normal tall expression: drawn 80px tall vs natural 20px KaTeX -> scale ~4.0 (clamped) or 2.0
+  const normal = computeCommittedPlacement({
+    inkBounds: { minX: 100, minY: 200, maxX: 260, maxY: 248 },
+    naturalSize: { contentWidth: 80, contentHeight: 24, nodeHeight: 36, padX: 10, padY: 6 },
+    viewportScale: 1.0,
+  });
+  assert.equal(normal.scale, 2);
+  assert.equal(normal.wx, 80); // 100 - 10 * 2
+  assert.equal(normal.wy, 188); // centerY 224 - (36 / 2) * 2
+
+  // Flat minus sign (4px tall, 50px wide) must match width (~2.0) instead of collapsing to minScale
+  const minus = computeCommittedPlacement({
+    inkBounds: { minX: 100, minY: 200, maxX: 150, maxY: 204 },
+    naturalSize: { contentWidth: 25, contentHeight: 20, nodeHeight: 32, padX: 10, padY: 6 },
+    viewportScale: 1.0,
+  });
+  assert.equal(minus.scale, 2);
+  assert.equal(minus.wx, 80);
+});
+
+test('findContinuationTarget enforces strict non-oscillating hysteresis and rehydrate vs append modes', () => {
+  const node = {
+    id: 'tex_1',
+    bounds: { minX: 50, minY: 100, maxX: 200, maxY: 140 },
+    scale: 1,
+    canRehydrate: true,
+  };
+  // Continuing right after equation -> rehydrate
+  assert.deepEqual(findContinuationTarget([230, 120], [node], 1.0), { id: 'tex_1', mode: 'rehydrate' });
+  // Drawing a new line below (same point that triggers auto-commit) -> MUST NOT reopen!
+  assert.equal(findContinuationTarget([55, 225], [node], 1.0), null);
+  // Far right (same point that triggers auto-commit) -> MUST NOT reopen!
+  assert.equal(findContinuationTarget([400, 120], [node], 1.0), null);
+
+  // Over point budget / uncached node -> append mode on right edge only
+  const appendOnly = { ...node, canRehydrate: false };
+  assert.deepEqual(findContinuationTarget([230, 120], [appendOnly], 1.0), { id: 'tex_1', mode: 'append' });
+  assert.equal(findContinuationTarget([60, 120], [appendOnly], 1.0), null);
+});
+
+test('transformCachedStrokes + InkSessionCache + joinContinuationLatex preserve invariants', () => {
+  const moved = transformCachedStrokes(
+    [[[10, 20], [30, 40]]],
+    { x: 10, y: 20, scale: 1 },
+    { x: 50, y: 60, scale: 2 }
+  );
+  assert.deepEqual(moved, [[[50, 60], [90, 100]]]);
+
+  const cache = new InkSessionCache(2);
+  cache.remember({
+    id: 'tex_a',
+    strokes: [[[0, 0], [10, 10]]],
+    pointCount: 120,
+    content: 'x+1',
+    displayLatex: 'x+1',
+    alternatives: [{ raw: 'x+1', display: 'x+1', commit: 'x+1' }],
+    selectedIdx: 0,
+    itemX: 0,
+    itemY: 0,
+    itemScale: 1,
+    bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 },
+  });
+  const liveItem = { id: 'tex_a', type: 'latex', content: 'x+1', deleted: false };
+  assert.equal(cache.canRehydrate(cache.get('tex_a'), liveItem), true);
+  // Externally edited content must invalidate re-hydration safety check
+  assert.equal(cache.canRehydrate(cache.get('tex_a'), { ...liveItem, content: 'x+2' }), false);
+
+  assert.equal(joinContinuationLatex('x+1', '= 0'), 'x+1 = 0');
 });

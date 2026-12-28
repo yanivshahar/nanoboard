@@ -2,13 +2,13 @@ import { createEventBus } from './core/eventBus.js';
 import { Viewport } from './core/viewport.js';
 import { BoardState } from './core/state.js';
 import { HistoryManager } from './core/history.js';
-import { createBoardActions } from './core/actions.js';
+import { createBoardActions } from './core/actions.js?v=7';
 import { CanvasRenderer } from './renderer/canvasRenderer.js?v=4';
-import { LatexOverlay } from './renderer/latexOverlay.js?v=4';
+import { LatexOverlay } from './renderer/latexOverlay.js?v=7';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js?v=5';
+import { ToolRegistry } from './tools/toolRegistry.js?v=7';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js?v=6';
+import { createMathInkTool } from './tools/mathInkTool.js?v=7';
 import { createEraserTool } from './tools/eraserTool.js';
 import { createLatexTool } from './tools/latexTool.js';
 import { createSelectTool } from './tools/selectTool.js';
@@ -22,11 +22,13 @@ import {
   saveTheme,
   loadShowGrid,
   saveShowGrid,
+  loadMathInkAutoCommit,
+  saveMathInkAutoCommit,
   loadRoomSnapshot,
   saveRoomSnapshot,
   exportBoardJson,
   importBoardJson,
-} from './sync/storage.js';
+} from './sync/storage.js?v=7';
 import { ToolbarUI } from './ui/toolbar.js?v=4';
 import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=4';
 import { LatexEditorUI } from './ui/latexEditor.js';
@@ -160,14 +162,18 @@ async function bootstrap() {
   );
   const mathInkTool = createMathInkTool({
     bus,
+    state,
     stripRootEl: mathInkStripEl,
     viewport,
     renderer: canvasRenderer,
+    latexOverlay,
     getTheme: () => theme,
     getColor: () => tools.activeColor,
     getSize: () => tools.activeSize,
     getKatex: () => katexLib,
     getClientId,
+    autoCommit: loadMathInkAutoCommit(),
+    onAutoCommitChange: (enabled) => saveMathInkAutoCommit(enabled),
     onCommitLatex: (payload) => actions.commitLatex(payload),
     onOpenLatexEditor: (payload) => latexEditor.open(payload),
     onLatexDraft: (draft) => syncEngine.sendLatexDraft(draft),

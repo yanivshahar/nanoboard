@@ -1,6 +1,7 @@
 const ROOM_PREFIX = 'nanoboard:v1:room:';
 const THEME_KEY = 'nanoboard:v1:theme';
 const GRID_KEY = 'nanoboard:v1:grid';
+const AUTO_COMMIT_KEY = 'nanoboard:v1:mathInkAutoCommit';
 
 /**
  * Load persisted theme preference ('whiteboard' | 'blackboard').
@@ -38,6 +39,25 @@ export function loadShowGrid() {
 export function saveShowGrid(show) {
   try {
     localStorage.setItem(GRID_KEY, show ? '1' : '0');
+  } catch {
+    // Ignore
+  }
+}
+
+/** @returns {boolean} */
+export function loadMathInkAutoCommit() {
+  try {
+    const v = localStorage.getItem(AUTO_COMMIT_KEY);
+    return v === null ? true : v === '1';
+  } catch {
+    return true;
+  }
+}
+
+/** @param {boolean} enabled */
+export function saveMathInkAutoCommit(enabled) {
+  try {
+    localStorage.setItem(AUTO_COMMIT_KEY, enabled ? '1' : '0');
   } catch {
     // Ignore
   }

@@ -10,8 +10,11 @@ const BAR_ICONS = {
 
 /**
  * Slim docked top preview bar (44px) for live Math Ink recognition.
- * Fixed directly beneath `#room-bar` so it never jumps or covers `\int` limits,
- * with an on-demand alternatives popover and a mobile-only bottom-left `− 100% +` zoom pill.
+ * - Fixed directly beneath `#room-bar` so it never jumps or covers `\int` limits.
+ * - Always-visible slim fix-chip strip below the bar when runner-up alternatives exist
+ *   (stays active right after commit for 1-tap in-place swaps!).
+ * - Mobile-only bottom-left `− 100% +` zoom capsule + responsive `Auto` toggle pill
+ *   (inline on desktop, bottom-right thumb zone on mobile so `#ink-preview` keeps full width).
  */
 export class MathInkStripUI {
   /**
@@ -21,7 +24,9 @@ export class MathInkStripUI {
    *   getTheme: () => import('../model/types.js').ThemeMode,
    *   getColor: () => import('../model/types.js').PaletteKey,
    *   getKatex: () => any,
-   *   onSelectAlternative: (alt: { raw: string, display: string, commit: string }) => void,
+   *   autoCommit?: boolean,
+   *   onSelectAlternative: (alt: { raw: string, display: string, commit: string }, idx: number) => void,
+   *   onToggleAutoCommit: (next: boolean) => void,
    *   onUndoStroke: () => void,
    *   onClear: () => void,
    *   onEditRaw: () => void,
@@ -39,6 +44,10 @@ export class MathInkStripUI {
     this._selectedIdx = 0;
     this._strokeCount = 0;
     this._canUndoClear = false;
+    this._canReopenLast = false;
+    this._quickFixMode = false;
+    this._continuing = false;
+    this._autoCommit = deps.autoCommit !== false;
     this._recognizing = false;
     this._nearCap = false;
     this._lastPreviewKey = '';
@@ -53,7 +62,7 @@ export class MathInkStripUI {
     this.rootEl.setAttribute('aria-label', 'Live handwritten math bar');
 
     this.rootEl.innerHTML = `
-      <div class="ink-bar-row">
+      <div class="ink-bar-row" id="ink-bar-row">
         <div class="ink-bar-preview" id="ink-preview">
           <span class="ink-strip-hint">Draw math…</span>
         </div>
@@ -62,6 +71,10 @@ export class MathInkStripUI {
           <button type="button" class="ink-icon-btn" id="ink-undo" title="Undo stroke (Ctrl+Z)" aria-label="Undo last stroke">${BAR_ICONS.undo}</button>
           <button type="button" class="ink-icon-btn ink-icon-danger" id="ink-clear" title="Clear ink (Esc — tap Undo to restore)" aria-label="Clear ink">${BAR_ICONS.clear}</button>
           <button type="button" class="ink-icon-btn" id="ink-edit" title="Edit raw LaTeX" aria-label="Edit raw LaTeX">${BAR_ICONS.edit}</button>
+          <button type="button" class="ink-auto-pill" id="ink-auto" aria-pressed="${this._autoCommit ? 'true' : 'false'}" title="Auto-place on new line (toggle)">
+            <span class="ink-auto-dot" aria-hidden="true"></span>
+            <span>Auto</span>
+          </button>
           <button type="button" class="ink-icon-btn ink-icon-primary" id="ink-place" title="Place equation (Enter)" aria-label="Place equation">${BAR_ICONS.check}</button>
         </div>
       </div>
@@ -84,11 +97,13 @@ export class MathInkStripUI {
     this.rootEl.addEventListener('pointerdown', stopPtr);
     this._zoomPill.addEventListener('pointerdown', stopPtr);
 
+    this._barRowEl = /** @type {HTMLElement} */ (this.rootEl.querySelector('#ink-bar-row'));
     this._previewEl = /** @type {HTMLElement} */ (this.rootEl.querySelector('#ink-preview'));
     this._altsEl = /** @type {HTMLElement} */ (this.rootEl.querySelector('#ink-alts'));
     this._undoBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-undo'));
     this._clearBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-clear'));
     this._editBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-edit'));
+    this._autoBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-auto'));
     this._placeBtn = /** @type {HTMLButtonElement} */ (this.rootEl.querySelector('#ink-place'));
     this._zoomPctBtn = /** @type {HTMLButtonElement} */ (this._zoomPill.querySelector('#ink-zoom-reset'));
 
@@ -96,6 +111,11 @@ export class MathInkStripUI {
     this._clearBtn.addEventListener('click', () => this.deps.onClear());
     this._editBtn.addEventListener('click', () => this.deps.onEditRaw());
     this._placeBtn.addEventListener('click', () => this.deps.onCommit());
+    this._autoBtn.addEventListener('click', () => {
+      this._autoCommit = !this._autoCommit;
+      this.deps.onToggleAutoCommit(this._autoCommit);
+      this.render();
+    });
 
     const zoomCenter = (factor) => {
       const cx = window.innerWidth * 0.5;
@@ -128,7 +148,7 @@ export class MathInkStripUI {
   }
 
   closeAlts() {
-    // No-op: fix chips stay visibly docked below the top bar whenever alternatives exist
+    // Fix chips stay visibly docked below the top bar whenever alternatives exist
   }
 
   syncZoom() {
@@ -152,6 +172,10 @@ export class MathInkStripUI {
    * @param {{
    *   strokeCount?: number,
    *   canUndoClear?: boolean,
+   *   canReopenLast?: boolean,
+   *   quickFixMode?: boolean,
+   *   continuing?: boolean,
+   *   autoCommit?: boolean,
    *   recognizing?: boolean,
    *   displayLatex?: string,
    *   alternatives?: Array<{ raw: string, display: string, commit: string, logProb?: number }>,
@@ -162,11 +186,13 @@ export class MathInkStripUI {
   update(patch) {
     if (typeof patch.strokeCount === 'number') this._strokeCount = patch.strokeCount;
     if (typeof patch.canUndoClear === 'boolean') this._canUndoClear = patch.canUndoClear;
+    if (typeof patch.canReopenLast === 'boolean') this._canReopenLast = patch.canReopenLast;
+    if (typeof patch.quickFixMode === 'boolean') this._quickFixMode = patch.quickFixMode;
+    if (typeof patch.continuing === 'boolean') this._continuing = patch.continuing;
+    if (typeof patch.autoCommit === 'boolean') this._autoCommit = patch.autoCommit;
     if (typeof patch.recognizing === 'boolean') this._recognizing = patch.recognizing;
     if (typeof patch.displayLatex === 'string') this._displayLatex = patch.displayLatex;
-    if (Array.isArray(patch.alternatives)) {
-      this._alternatives = patch.alternatives;
-    }
+    if (Array.isArray(patch.alternatives)) this._alternatives = patch.alternatives;
     if (typeof patch.selectedIdx === 'number') this._selectedIdx = patch.selectedIdx;
     if (typeof patch.nearCap === 'boolean') this._nearCap = patch.nearCap;
     if (this._visible) this.render();
@@ -177,9 +203,9 @@ export class MathInkStripUI {
     const theme = this.deps.getTheme();
     this._previewEl.style.color = resolveColor(this.deps.getColor(), theme);
 
-    // 1. Cached KaTeX preview render (avoids redundant double-KaTeX calls & scroll resets)
+    // 1. Cached KaTeX preview render
     const pct = Math.round((this._status.progress || 0) * 100);
-    const previewKey = `${Boolean(katex)}|${this._status.state}|${this._status.state === 'loading' ? pct : ''}|${this._status.error}|${this._strokeCount > 0 ? 1 : 0}|${this._displayLatex}`;
+    const previewKey = `${Boolean(katex)}|${this._status.state}|${this._status.state === 'loading' ? pct : ''}|${this._status.error}|${this._strokeCount > 0 ? 1 : 0}|${this._quickFixMode ? 1 : 0}|${this._displayLatex}`;
     if (previewKey !== this._lastPreviewKey) {
       this._lastPreviewKey = previewKey;
       if (this._status.state === 'error') {
@@ -199,22 +225,42 @@ export class MathInkStripUI {
     }
 
     this._previewEl.classList.toggle('is-recognizing', this._recognizing && this._status.state === 'ready');
+    this._barRowEl.classList.toggle('is-continuing', this._continuing && this._strokeCount > 0);
+    this._barRowEl.classList.toggle('is-quick-fix', this._quickFixMode && this._strokeCount === 0);
 
-    // 2. Always-visible slim fix chips directly beneath the bar when >1 alternative exists
+    // 2. Always-visible slim fix chips (active ink OR just-committed quick-fix mode)
     this._syncAltsStrip();
 
-    // 3. Button states (Undo stays enabled right after Clear so accidental clears are 1-tap reversible!)
+    // 3. Auto-commit toggle pill state
+    this._autoBtn.classList.toggle('is-on', this._autoCommit);
+    this._autoBtn.setAttribute('aria-pressed', this._autoCommit ? 'true' : 'false');
+    this._autoBtn.title = this._autoCommit
+      ? 'Auto-place on new line: ON (tap to switch to manual ✓)'
+      : 'Auto-place on new line: OFF (manual ✓ only)';
+
+    // 4. Action button states
     const hasStrokes = this._strokeCount > 0;
     const hasLatex = Boolean(this._displayLatex.trim());
-    this._undoBtn.disabled = !hasStrokes && !this._canUndoClear;
+    const canUndo = hasStrokes || this._canUndoClear || this._canReopenLast;
+    this._undoBtn.disabled = !canUndo;
+    if (!hasStrokes && !this._canUndoClear && this._canReopenLast) {
+      this._undoBtn.title = 'Re-open last equation as ink (Ctrl+Z)';
+      this._undoBtn.setAttribute('aria-label', 'Re-open last equation as ink');
+    } else {
+      this._undoBtn.title = 'Undo stroke (Ctrl+Z)';
+      this._undoBtn.setAttribute('aria-label', 'Undo last stroke');
+    }
+
     this._clearBtn.disabled = !hasStrokes;
     this._editBtn.disabled = !hasLatex;
-    this._placeBtn.disabled = !hasLatex && !hasStrokes;
+    this._editBtn.title =
+      this._quickFixMode && !hasStrokes ? 'Edit last equation LaTeX' : 'Edit raw LaTeX';
+    this._placeBtn.disabled = !hasStrokes;
     this._placeBtn.classList.toggle('is-near-cap', this._nearCap && hasStrokes);
   }
 
   _syncAltsStrip() {
-    const show = this._alternatives.length > 1 && this._strokeCount > 0;
+    const show = this._alternatives.length > 1 && (this._strokeCount > 0 || this._quickFixMode);
     this._altsEl.classList.toggle('hidden', !show);
     if (!show) {
       if (this._lastAltsKey !== '') {
@@ -241,7 +287,7 @@ export class MathInkStripUI {
       btn.addEventListener('click', () => {
         this._selectedIdx = i;
         this._displayLatex = alt.display;
-        this.deps.onSelectAlternative(alt);
+        this.deps.onSelectAlternative(alt, i);
         this.render();
       });
       this._altsEl.appendChild(btn);

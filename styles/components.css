@@ -286,6 +286,38 @@
   background: color-mix(in srgb, var(--selection-stroke) 6%, transparent);
 }
 
+.latex-node.is-ink-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.latex-node.is-ink-measure {
+  visibility: hidden;
+  pointer-events: none;
+  left: -99999px;
+  top: -99999px;
+  transform: none;
+}
+
+.latex-node.is-ink-continuing {
+  border-color: var(--accent);
+  border-style: dashed;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.latex-node.is-just-committed {
+  animation: ink-commit-fade 120ms ease-out;
+}
+
+@keyframes ink-commit-fade {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .latex-node .katex-display {
   margin: 0.15em 0;
   text-align: left;
@@ -669,6 +701,15 @@
   border: 1px solid var(--ui-border);
   border-radius: var(--radius-md);
   box-shadow: var(--ui-shadow);
+  transition: border-color var(--transition-fast);
+}
+
+.ink-bar-row.is-continuing {
+  border-color: var(--accent);
+}
+
+.ink-bar-row.is-quick-fix {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--ui-border));
 }
 
 .ink-bar-preview {
@@ -783,6 +824,43 @@
 
 .ink-icon-primary.is-near-cap {
   box-shadow: 0 0 0 2.5px var(--warning);
+}
+
+/* Auto-commit toggle pill (inline on desktop, bottom-right thumb zone on mobile) */
+.ink-auto-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ui-border);
+  background: var(--input-bg);
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.ink-auto-pill.is-on {
+  background: var(--ui-surface-active);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.ink-auto-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-subtle);
+}
+
+.ink-auto-pill.is-on .ink-auto-dot {
+  background: var(--accent);
 }
 
 .ink-alts-strip {
@@ -925,6 +1003,23 @@ body.math-ink-active #toast-root {
 
   .ink-zoom-pill {
     display: inline-flex;
+  }
+
+  /* Move Auto pill into open bottom-right thumb zone (mirrors bottom-left zoom pill) */
+  .ink-auto-pill {
+    position: fixed;
+    z-index: var(--z-ui);
+    bottom: calc(64px + var(--safe-bottom));
+    right: calc(10px + var(--safe-right));
+    height: 34px;
+    padding: 0 11px;
+    background: var(--ui-surface-solid);
+    box-shadow: var(--ui-shadow);
+  }
+
+  .ink-auto-pill.is-on {
+    background: var(--ui-surface-solid);
+    border-color: var(--accent);
   }
 }
 

@@ -23,6 +23,14 @@ export class LatexOverlay {
     this.nodes = new Map();
     /** @type {Map<string, { el: HTMLElement, renderKey: string }>} */
     this.remoteDrafts = new Map();
+    /** @type {string | null} */
+    this._hiddenId = null;
+    /** @type {string | null} */
+    this._continuingId = null;
+    /** @type {HTMLElement | null} */
+    this._measureEl = null;
+    /** @type {HTMLElement | null} */
+    this._measureContentEl = null;
     this.syncViewport();
   }
 
@@ -60,8 +68,10 @@ export class LatexOverlay {
 
     const theme = this.deps.getTheme();
     const katex = this.deps.getKatex();
+    const scale = typeof draft.scale === 'number' && draft.scale > 0 ? draft.scale : 1;
     entry.el.style.left = `${draft.wx}px`;
     entry.el.style.top = `${draft.wy}px`;
+    entry.el.style.transform = `scale(${scale})`;
     entry.el.style.color = resolveColor(draft.color || 'ink', theme);
 
     const key = `${Boolean(katex)}|${draft.latex}`;
@@ -196,6 +206,8 @@ export class LatexOverlay {
     entry.el.style.transform = `scale(${scale})`;
     entry.el.style.color = resolveColor(item.color, theme);
     entry.el.classList.toggle('is-selected', item.id === selectedId);
+    entry.el.classList.toggle('is-ink-hidden', item.id === this._hiddenId);
+    entry.el.classList.toggle('is-ink-continuing', item.id === this._continuingId);
 
     if (mode === 'mixed' && typeof item.width === 'number' && item.width > 0) {
       entry.el.style.width = `${item.width}px`;
@@ -276,6 +288,102 @@ export class LatexOverlay {
       maxX: item.x + w,
       maxY: item.y + h,
     };
+  }
+
+  /**
+   * Temporarily hide a committed node in-place (without mutating BoardState/History)
+   * while Math Ink re-hydrates its raw strokes for live editing.
+   * @param {string | null} id
+   */
+  setHiddenId(id) {
+    if (this._hiddenId === id) return;
+    const prev = this._hiddenId ? this.nodes.get(this._hiddenId) : null;
+    if (prev) prev.el.classList.remove('is-ink-hidden');
+    this._hiddenId = id || null;
+    const next = this._hiddenId ? this.nodes.get(this._hiddenId) : null;
+    if (next) next.el.classList.add('is-ink-hidden');
+  }
+
+  /**
+   * Highlight a committed node with a soft dashed halo while Math Ink is continuing/appending to it.
+   * @param {string | null} id
+   */
+  setContinuationId(id) {
+    if (this._continuingId === id) return;
+    const prev = this._continuingId ? this.nodes.get(this._continuingId) : null;
+    if (prev) prev.el.classList.remove('is-ink-continuing');
+    this._continuingId = id || null;
+    const next = this._continuingId ? this.nodes.get(this._continuingId) : null;
+    if (next) next.el.classList.add('is-ink-continuing');
+  }
+
+  /**
+   * Subtle 110ms fade-in when ghost-ink snaps into a committed KaTeX node.
+   * @param {string} id
+   */
+  flashCommitted(id) {
+    const entry = this.nodes.get(id);
+    if (!entry) return;
+    entry.el.classList.remove('is-just-committed');
+    void entry.el.offsetWidth;
+    entry.el.classList.add('is-just-committed');
+  }
+
+  /**
+   * Measure unscaled rendered KaTeX content dimensions (excluding `.latex-node` padding/border)
+   * using a single reused offscreen `.latex-node` inside `#latex-layer`.
+   * @param {string} content
+   * @param {import('../model/types.js').LatexMode} [mode='math']
+   * @returns {{ contentWidth: number, contentHeight: number, nodeHeight: number, padX: number, padY: number } | null}
+   */
+  measureNaturalSize(content, mode = 'math') {
+    if (!content || !this.container) return null;
+    if (!this._measureEl) {
+      const el = document.createElement('div');
+      el.className = 'latex-node is-ink-measure';
+      el.setAttribute('aria-hidden', 'true');
+      const contentEl = document.createElement('div');
+      contentEl.className = 'latex-node-content';
+      el.appendChild(contentEl);
+      this.container.appendChild(el);
+      this._measureEl = el;
+      this._measureContentEl = contentEl;
+    }
+
+    this._measureEl.dataset.mode = mode === 'mixed' ? 'mixed' : 'math';
+    const { html } = renderLatexContent(this.deps.getKatex(), content, mode);
+    this._measureContentEl.innerHTML = html || '';
+
+    const katexInner = /** @type {HTMLElement | null} */ (
+      this._measureContentEl.querySelector('.katex-html') || this._measureContentEl
+    );
+    const contentWidth = katexInner.offsetWidth || this._measureContentEl.offsetWidth || 24;
+    const contentHeight = katexInner.offsetHeight || this._measureContentEl.offsetHeight || 22;
+    const nodeHeight = this._measureEl.offsetHeight || contentHeight + 12;
+
+    return {
+      contentWidth,
+      contentHeight,
+      nodeHeight,
+      padX: 10,
+      padY: 6,
+    };
+  }
+
+  /**
+   * List world-space bounding boxes for all active visible LaTeX nodes (used for Math Ink continuation).
+   * @returns {Array<{ id: string, item: import('../model/types.js').LatexItem, bounds: { minX: number, minY: number, maxX: number, maxY: number } }>}
+   */
+  getAllLatexBounds() {
+    const out = [];
+    for (const id of this.nodes.keys()) {
+      if (id === this._hiddenId) continue;
+      const item = this.deps.state.get(id);
+      if (!item || item.deleted || item.type !== 'latex') continue;
+      const bounds = this.getLatexNodeWorldBounds(id);
+      if (bounds) out.push({ id, item, bounds });
+    }
+    return out;
   }
 
   /**

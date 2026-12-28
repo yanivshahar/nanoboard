@@ -1,11 +1,13 @@
 /**
- * Valid-by-construction KaTeX sanitizer & scribble-through gesture detector.
+ * Valid-by-construction KaTeX sanitizer & syntax-aware beam scorer.
  *
  * Raw CTC predictions mid-equation can temporarily have unbalanced braces
  * (e.g., `\prod_{\sigma\in G_F}}` or `\frac{a+b` while you're still drawing
  * the denominator). This module repairs them deterministically so KaTeX always
  * renders a clean live preview (with `\square` placeholders for open slots).
  */
+
+export { shouldAutoCommitNewStroke, detectScribbleErase } from './geometry.js?v=7';
 
 const TOKEN_RE = /\\(?:begin|end)\{[a-zA-Z*]+\}|\\([a-zA-Z]+|[^a-zA-Z\s])|(\S)/g;
 
@@ -244,141 +246,16 @@ export function scoreLatexSyntax(rawLatex) {
 }
 
 /**
- * Determine whether a new stroke starting at `[wx, wy]` lands clearly outside the
- * current equation lane (e.g., starting a new line below or jumping to a distant spot),
- * signaling that the current equation should auto-commit onto the board.
- *
- * Carefully avoids false triggers on `\int_a^b` limits, `\frac` denominators, and exponents.
- *
- * @param {[number, number]} startPt
- * @param {Array<Array<[number, number]>>} existingStrokes
- * @param {number} [viewportScale=1]
- * @returns {boolean}
+ * Join a locked prefix LaTeX expression with newly recognized continuation LaTeX.
+ * Keeps spacing safe around alpha commands (e.g. `\alpha` + `x` -> `\alpha x`).
+ * @param {string} prefixLatex
+ * @param {string} suffixLatex
+ * @returns {string}
  */
-export function shouldAutoCommitNewStroke(startPt, existingStrokes, viewportScale = 1) {
-  if (!startPt || !existingStrokes || existingStrokes.length === 0) return false;
-  const scale = Math.max(0.15, viewportScale || 1);
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  const tallHeights = [];
-
-  for (let i = 0; i < existingStrokes.length; i++) {
-    const s = existingStrokes[i];
-    if (!s || s.length === 0) continue;
-    const b = strokeBounds(s);
-    if (b.minX < minX) minX = b.minX;
-    if (b.minY < minY) minY = b.minY;
-    if (b.maxX > maxX) maxX = b.maxX;
-    if (b.maxY > maxY) maxY = b.maxY;
-    if (b.h > 0 && b.h >= 0.25 * b.w) {
-      tallHeights.push(b.h);
-    }
-  }
-
-  if (!Number.isFinite(minX)) return false;
-
-  let charH;
-  if (tallHeights.length >= 2) {
-    tallHeights.sort((a, b) => a - b);
-    const mid = tallHeights.length >> 1;
-    charH = tallHeights.length % 2 === 1 ? tallHeights[mid] : 0.5 * (tallHeights[mid - 1] + tallHeights[mid]);
-  } else {
-    charH = Math.max(maxY - minY, 28 / scale);
-  }
-  // Clamp charH to reasonable screen-relative bounds so a tiny dot or huge integral stays sane
-  charH = Math.max(24 / scale, Math.min(110 / scale, charH));
-
-  const [wx, wy] = startPt;
-  if (wy > maxY + 1.6 * charH) return true; // clearly a new line below
-  if (wy < minY - 1.8 * charH) return true; // clearly a new line above
-  if (wx > maxX + 3.8 * charH) return true; // far to the right
-  if (wx < minX - 2.5 * charH) return true; // far to the left
-  return false;
-}
-
-/**
- * Compute bounding box of a raw stroke `Array<[x, y]>`.
- * @param {Array<[number, number]>} pts
- */
-function strokeBounds(pts) {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (let i = 0; i < pts.length; i++) {
-    const x = pts[i][0];
-    const y = pts[i][1];
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-  }
-  return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
-}
-
-/**
- * Heuristic scribble-through erase detector (scale-invariant across zoom levels):
- * Detects a fast back-and-forth scratch-out stroke (>= 3 sharp horizontal X reversals
- * and total path length >= 2.6x its bounding width) overlapping one or more existing strokes.
- *
- * Returns indices of overlapped strokes to erase, or `null` if this is a normal math stroke.
- *
- * @param {Array<[number, number]>} candidate
- * @param {Array<Array<[number, number]>>} existingStrokes
- * @param {number} [viewportScale=1]
- * @returns {number[] | null}
- */
-export function detectScribbleErase(candidate, existingStrokes, viewportScale = 1) {
-  if (!candidate || candidate.length < 10 || existingStrokes.length === 0) return null;
-
-  const cb = strokeBounds(candidate);
-  const scale = Math.max(0.15, viewportScale || 1);
-  // Require at least ~18 screen pixels wide (so zoomed-in 300% small strokes still erase cleanly)
-  const minWidthWorld = 18 / scale;
-  if (cb.w < minWidthWorld) return null;
-
-  let pathLen = 0;
-  let reversals = 0;
-  let lastDir = 0;
-  const minStepX = Math.max(4 / scale, cb.w * 0.12);
-  let accumDx = 0;
-
-  for (let i = 1; i < candidate.length; i++) {
-    const dx = candidate[i][0] - candidate[i - 1][0];
-    const dy = candidate[i][1] - candidate[i - 1][1];
-    pathLen += Math.hypot(dx, dy);
-    accumDx += dx;
-    if (Math.abs(accumDx) >= minStepX) {
-      const dir = accumDx > 0 ? 1 : -1;
-      if (lastDir !== 0 && dir !== lastDir) {
-        reversals++;
-      }
-      lastDir = dir;
-      accumDx = 0;
-    }
-  }
-
-  // Must zig-zag horizontally at least 3 times and travel >= 2.6x its width
-  if (reversals < 3 || pathLen < cb.w * 2.6) return null;
-
-  const tinyThreshold = 12 / scale;
-  const hitIndices = [];
-  for (let i = 0; i < existingStrokes.length; i++) {
-    const eb = strokeBounds(existingStrokes[i]);
-    const overlapX = Math.max(0, Math.min(cb.maxX, eb.maxX) - Math.max(cb.minX, eb.minX));
-    const overlapY = Math.max(0, Math.min(cb.maxY, eb.maxY) - Math.max(cb.minY, eb.minY));
-    const ew = Math.max(1e-3, eb.w);
-    const eh = Math.max(1e-3, eb.h);
-    if (
-      (overlapX * overlapY) / (ew * eh) >= 0.25 ||
-      (overlapX > 0 && overlapY > 0 && eb.w < tinyThreshold && eb.h < tinyThreshold)
-    ) {
-      hitIndices.push(i);
-    }
-  }
-
-  return hitIndices.length > 0 ? hitIndices : null;
+export function joinContinuationLatex(prefixLatex, suffixLatex) {
+  const pre = (prefixLatex || '').trim();
+  const suf = (suffixLatex || '').trim();
+  if (!pre) return suf;
+  if (!suf) return pre;
+  return `${pre} ${suf}`;
 }

@@ -311,8 +311,12 @@ export async function runTests() {
       },
     });
 
-    const node = actions.commitLatex({ id: null, wx: 0, wy: 0, content: 'x^2', mode: 'math', color: 'ink' });
-    assert(node && state.getAllActive().length === 1, 'created latex node');
+    const node = actions.commitLatex({ id: null, wx: 0, wy: 0, content: 'x^2', mode: 'math', color: 'ink', scale: 1.75 });
+    assert(node && state.getAllActive().length === 1 && node.scale === 1.75, 'created latex node with matched scale');
+
+    // Update omitting scale preserves existing scale (LatexEditorUI path)
+    const edited = actions.commitLatex({ id: node.id, content: 'x^3', mode: 'math', color: 'ink' });
+    assert(edited && edited.scale === 1.75 && edited.content === 'x^3', 'update preserves scale when omitted');
 
     selectedId = node.id;
     actions.recolorSelected('blue');
@@ -324,6 +328,10 @@ export async function runTests() {
 
     actions.deleteSelected();
     assert(state.getAllActive().length === 1 && selectedId === null, 'deleted duplicate');
+
+    // Refuses to resurrect a deleted tombstone on update
+    const zombie = actions.commitLatex({ id: dup.id, content: 'zombie', mode: 'math', color: 'ink' });
+    assert(zombie === null && state.get(dup.id).deleted === true, 'refuses to resurrect deleted tombstone');
 
     history.undo();
     assert(state.getAllActive().length === 2, 'undo restored deleted duplicate');
