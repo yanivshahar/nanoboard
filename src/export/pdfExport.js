@@ -1,5 +1,5 @@
 import { getStrokeBounds } from '../model/geometry.js';
-import { renderLatexContent } from '../model/latex.js';
+import { renderLatexContent } from '../model/latex.js?v=14';
 import { PX_PER_MM } from '../model/notebook.js';
 import {
   boundsIntersectsPage,

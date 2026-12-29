@@ -1,4 +1,4 @@
-import { normalizeTheme } from '../model/palette.js';
+import { normalizeTheme } from '../model/palette.js?v=14';
 import {
   isValidBoardConfig,
   normalizePattern,

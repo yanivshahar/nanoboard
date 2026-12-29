@@ -1,4 +1,4 @@
-import { cloneItem } from './state.js';
+import { cloneItem } from './state.js?v=14';
 import { makeId, round2 } from './id.js';
 import { getStrokeBounds, translateStroke } from '../model/geometry.js';
 import {

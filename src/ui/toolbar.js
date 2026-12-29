@@ -5,7 +5,7 @@ import {
   THEME_LABELS,
   nextTheme,
   resolveColor,
-} from '../model/palette.js';
+} from '../model/palette.js?v=14';
 
 const TOOL_ICONS = {
   pen: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,

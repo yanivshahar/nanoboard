@@ -1,21 +1,21 @@
 import { createEventBus } from '../src/core/eventBus.js';
-import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js';
-import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js';
-import { HistoryManager } from '../src/core/history.js';
-import { createBoardActions } from '../src/core/actions.js';
+import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js?v=14';
+import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js?v=14';
+import { HistoryManager } from '../src/core/history.js?v=14';
+import { createBoardActions } from '../src/core/actions.js?v=14';
 import {
   thinStrokePoints,
   hitTestStroke,
   translateStroke,
 } from '../src/model/geometry.js';
-import { escapeHtml, renderLatexContent, tokenizeMixedLatex } from '../src/model/latex.js';
+import { escapeHtml, renderLatexContent, tokenizeMixedLatex } from '../src/model/latex.js?v=14';
 import {
   nextTheme,
   normalizeTheme,
   resolveColor,
   resolveStrokeWidth,
   resolveSurface,
-} from '../src/model/palette.js';
+} from '../src/model/palette.js?v=14';
 import {
   MAX_PAGES,
   PAGE_SPECS,

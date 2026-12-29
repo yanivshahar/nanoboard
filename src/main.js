@@ -1,32 +1,32 @@
 import { createEventBus } from './core/eventBus.js';
-import { Viewport } from './core/viewport.js';
-import { BoardState } from './core/state.js';
-import { HistoryManager } from './core/history.js';
-import { createBoardActions } from './core/actions.js';
+import { Viewport } from './core/viewport.js?v=14';
+import { BoardState } from './core/state.js?v=14';
+import { HistoryManager } from './core/history.js?v=14';
+import { createBoardActions } from './core/actions.js?v=14';
 import {
   THEME_LABELS,
   nextTheme,
   normalizeTheme,
   resolveSurface,
-} from './model/palette.js';
+} from './model/palette.js?v=14';
 import {
   MAX_PAGES,
   isNotebookLayout,
   nextPattern,
 } from './model/notebook.js';
-import { CanvasRenderer } from './renderer/canvasRenderer.js';
-import { LatexOverlay } from './renderer/latexOverlay.js';
+import { CanvasRenderer } from './renderer/canvasRenderer.js?v=14';
+import { LatexOverlay } from './renderer/latexOverlay.js?v=14';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js';
+import { ToolRegistry } from './tools/toolRegistry.js?v=14';
 import { createPenTool } from './tools/penTool.js';
-import { createEraserTool } from './tools/eraserTool.js';
+import { createEraserTool } from './tools/eraserTool.js?v=14';
 import { createLatexTool } from './tools/latexTool.js';
-import { createSelectTool } from './tools/selectTool.js';
+import { createSelectTool } from './tools/selectTool.js?v=14';
 import { createPanTool } from './tools/panTool.js';
 import { MqttRelayTransport } from './sync/mqttRelayTransport.js';
 import { BroadcastTransport } from './sync/broadcastTransport.js';
 import { CompositeTransport } from './sync/compositeTransport.js';
-import { SyncEngine } from './sync/syncEngine.js';
+import { SyncEngine } from './sync/syncEngine.js?v=14';
 import {
   loadTheme,
   saveTheme,
@@ -36,13 +36,13 @@ import {
   saveRoomSnapshot,
   exportBoardJson,
   importBoardJson,
-} from './sync/storage.js';
+} from './sync/storage.js?v=14';
 import { exportBoardLatex } from './export/latexExport.js';
 import { exportBoardPdf } from './export/pdfExport.js';
-import { ToolbarUI } from './ui/toolbar.js';
-import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js';
+import { ToolbarUI } from './ui/toolbar.js?v=14';
+import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=14';
 import { PageBarUI } from './ui/pageBar.js';
-import { LatexEditorUI } from './ui/latexEditor.js';
+import { LatexEditorUI } from './ui/latexEditor.js?v=14';
 import { showToast } from './ui/toast.js';
 
 const PATTERN_LABELS = {

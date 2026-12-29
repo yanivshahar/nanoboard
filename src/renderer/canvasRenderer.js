@@ -1,4 +1,4 @@
-import { resolveColor, resolveStrokeWidth, resolveSurface } from '../model/palette.js';
+import { resolveColor, resolveStrokeWidth, resolveSurface } from '../model/palette.js?v=14';
 import { getStrokeBounds } from '../model/geometry.js';
 import {
   INFINITE_DOT_SPACING_PX,

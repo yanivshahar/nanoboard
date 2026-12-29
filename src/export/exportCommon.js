@@ -6,7 +6,7 @@ import {
   getPageSpec,
   isNotebookLayout,
 } from '../model/notebook.js';
-import { normalizeTheme, resolveColor, resolveStrokeWidth, resolveSurface } from '../model/palette.js';
+import { normalizeTheme, resolveColor, resolveStrokeWidth, resolveSurface } from '../model/palette.js?v=14';
 
 /**
  * @typedef {Object} ExportPageSpec

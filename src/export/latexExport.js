@@ -1,6 +1,6 @@
 import { getStrokeBounds } from '../model/geometry.js';
-import { tokenizeMixedLatex } from '../model/latex.js';
-import { PALETTE_KEYS, resolveColor } from '../model/palette.js';
+import { tokenizeMixedLatex } from '../model/latex.js?v=14';
+import { PALETTE_KEYS, resolveColor } from '../model/palette.js?v=14';
 import {
   boundsIntersectsPage,
   buildExportPages,
