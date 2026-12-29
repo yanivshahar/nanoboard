@@ -7,7 +7,7 @@
  * renders a clean live preview (with `\square` placeholders for open slots).
  */
 
-export { shouldAutoCommitNewStroke, detectScribbleErase } from './geometry.js?v=9';
+export { shouldAutoCommitNewStroke, detectScribbleErase } from './geometry.js?v=10';
 
 const TOKEN_RE = /\\(?:begin|end)\{[a-zA-Z*]+\}|\\([a-zA-Z]+|[^a-zA-Z\s])|(\S)/g;
 

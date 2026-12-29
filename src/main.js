@@ -4,11 +4,11 @@ import { BoardState } from './core/state.js';
 import { HistoryManager } from './core/history.js';
 import { createBoardActions } from './core/actions.js?v=7';
 import { CanvasRenderer } from './renderer/canvasRenderer.js?v=4';
-import { LatexOverlay } from './renderer/latexOverlay.js?v=7';
+import { LatexOverlay } from './renderer/latexOverlay.js?v=10';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
 import { ToolRegistry } from './tools/toolRegistry.js?v=8';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js?v=9';
+import { createMathInkTool } from './tools/mathInkTool.js?v=10';
 import { createEraserTool } from './tools/eraserTool.js';
 import { createLatexTool } from './tools/latexTool.js';
 import { createSelectTool } from './tools/selectTool.js';
@@ -174,6 +174,7 @@ async function bootstrap() {
     getClientId,
     autoCommit: loadMathInkAutoCommit(),
     onAutoCommitChange: (enabled) => saveMathInkAutoCommit(enabled),
+    onUndoBoard: () => history.undo(),
     onCommitLatex: (payload) => actions.commitLatex(payload),
     onOpenLatexEditor: (payload) => latexEditor.open(payload),
     onLatexDraft: (draft) => syncEngine.sendLatexDraft(draft),

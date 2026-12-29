@@ -24,8 +24,6 @@ export class LatexOverlay {
     /** @type {Map<string, { el: HTMLElement, renderKey: string }>} */
     this.remoteDrafts = new Map();
     /** @type {string | null} */
-    this._hiddenId = null;
-    /** @type {string | null} */
     this._continuingId = null;
     /** @type {HTMLElement | null} */
     this._measureEl = null;
@@ -206,7 +204,6 @@ export class LatexOverlay {
     entry.el.style.transform = `scale(${scale})`;
     entry.el.style.color = resolveColor(item.color, theme);
     entry.el.classList.toggle('is-selected', item.id === selectedId);
-    entry.el.classList.toggle('is-ink-hidden', item.id === this._hiddenId);
     entry.el.classList.toggle('is-ink-continuing', item.id === this._continuingId);
 
     if (mode === 'mixed' && typeof item.width === 'number' && item.width > 0) {
@@ -291,21 +288,7 @@ export class LatexOverlay {
   }
 
   /**
-   * Temporarily hide a committed node in-place (without mutating BoardState/History)
-   * while Math Ink re-hydrates its raw strokes for live editing.
-   * @param {string | null} id
-   */
-  setHiddenId(id) {
-    if (this._hiddenId === id) return;
-    const prev = this._hiddenId ? this.nodes.get(this._hiddenId) : null;
-    if (prev) prev.el.classList.remove('is-ink-hidden');
-    this._hiddenId = id || null;
-    const next = this._hiddenId ? this.nodes.get(this._hiddenId) : null;
-    if (next) next.el.classList.add('is-ink-hidden');
-  }
-
-  /**
-   * Highlight a committed node with a soft dashed halo while Math Ink is continuing/appending to it.
+   * Highlight a committed node with a soft dashed halo while Math Ink is appending to it.
    * @param {string | null} id
    */
   setContinuationId(id) {
@@ -377,7 +360,6 @@ export class LatexOverlay {
   getAllLatexBounds() {
     const out = [];
     for (const id of this.nodes.keys()) {
-      if (id === this._hiddenId) continue;
       const item = this.deps.state.get(id);
       if (!item || item.deleted || item.type !== 'latex') continue;
       const bounds = this.getLatexNodeWorldBounds(id);

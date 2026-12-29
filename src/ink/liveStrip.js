@@ -1,6 +1,6 @@
 import { renderLatexContent } from '../model/latex.js';
 import { resolveColor } from '../model/palette.js';
-import { extractNeighborContext } from './mathAst.js?v=9';
+import { extractNeighborContext } from './mathAst.js?v=10';
 
 const BAR_ICONS = {
   undo: `<svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
@@ -10,12 +10,11 @@ const BAR_ICONS = {
 };
 
 /**
- * Slim docked top bar (44px) for Math Ink:
- * - **Live / Splicing:** Streams KaTeX preview (showing only neighboring chunks around an active
- *   splice slot) + compact chunk-only fix chips beneath the bar.
- * - **Chunk Inspect:** Tap any committed equation to pick a semantic math chunk and simply
- *   start drawing to replace it, or arm `+←` / `→+` / `⌫` (3 minimal pills, zero clutter).
- * - **Responsive `Auto` pill:** Inline on desktop, bottom-right thumb zone on mobile.
+ * Slim docked top bar (44px) for live Math Ink recognition:
+ * - Fixed directly beneath `#room-bar` so it never jumps or covers `\int` limits.
+ * - Shows live KaTeX preview (or muted previous chunk + bright live slot while appending).
+ * - Always-visible top-3 compact chunk-only fix chips beneath the bar (also active right after commit).
+ * - Responsive `Auto` pill (inline on desktop, bottom-right thumb zone on mobile) + mobile zoom pill.
  */
 export class MathInkStripUI {
   /**
@@ -32,9 +31,6 @@ export class MathInkStripUI {
    *   onClear: () => void,
    *   onEditRaw: () => void,
    *   onCommit: () => void,
-   *   onInspectSelectChunk: (idx: number) => void,
-   *   onInspectToggleArm: (action: 'insert-before' | 'insert-after') => void,
-   *   onInspectDelete: () => void,
    * }} deps
    */
   constructor(rootEl, deps) {
@@ -48,16 +44,13 @@ export class MathInkStripUI {
     this._selectedIdx = 0;
     this._strokeCount = 0;
     this._canUndoClear = false;
-    this._canReopenLast = false;
-    this._quickFixMode = false;
+    this._canUncommit = false;
+    this._hasQuickFix = false;
     this._autoCommit = deps.autoCommit !== false;
     this._recognizing = false;
     this._nearCap = false;
-
-    /** @type {{ prefix: string, suffix: string, chunkDisplay: string, hint?: string } | null} */
-    this._spliceContext = null;
-    /** @type {{ chunks: Array<{ text: string }>, selectedIdx: number, armedAction: 'replace' | 'insert-before' | 'insert-after' } | null} */
-    this._inspectState = null;
+    /** @type {{ prefix: string, chunkDisplay: string } | null} */
+    this._appendContext = null;
 
     this._lastPreviewKey = '';
     this._lastAltsKey = '';
@@ -77,7 +70,7 @@ export class MathInkStripUI {
         </div>
         <div class="toolbar-divider"></div>
         <div class="ink-bar-actions">
-          <button type="button" class="ink-icon-btn" id="ink-undo" title="Undo stroke (Ctrl+Z)" aria-label="Undo last stroke">${BAR_ICONS.undo}</button>
+          <button type="button" class="ink-icon-btn" id="ink-undo" title="Undo stroke (Ctrl+Z)" aria-label="Undo">${BAR_ICONS.undo}</button>
           <button type="button" class="ink-icon-btn ink-icon-danger" id="ink-clear" title="Clear ink (Esc — tap Undo to restore)" aria-label="Clear ink">${BAR_ICONS.clear}</button>
           <button type="button" class="ink-icon-btn" id="ink-edit" title="Edit raw LaTeX" aria-label="Edit raw LaTeX">${BAR_ICONS.edit}</button>
           <button type="button" class="ink-auto-pill" id="ink-auto" aria-pressed="${this._autoCommit ? 'true' : 'false'}" title="Auto-place on new line (toggle)">
@@ -87,7 +80,7 @@ export class MathInkStripUI {
           <button type="button" class="ink-icon-btn ink-icon-primary" id="ink-place" title="Place equation (Enter)" aria-label="Place equation">${BAR_ICONS.check}</button>
         </div>
       </div>
-      <div class="ink-alts-strip hidden" id="ink-alts" role="listbox" aria-label="Math ink suggestions and chunk actions"></div>
+      <div class="ink-alts-strip hidden" id="ink-alts" role="listbox" aria-label="Alternative interpretations"></div>
     `;
 
     // Compact bottom-left zoom capsule (mobile only via CSS)
@@ -175,10 +168,9 @@ export class MathInkStripUI {
    * @param {{
    *   strokeCount?: number,
    *   canUndoClear?: boolean,
-   *   canReopenLast?: boolean,
-   *   quickFixMode?: boolean,
-   *   spliceContext?: { prefix: string, suffix: string, chunkDisplay: string, hint?: string } | null,
-   *   inspectState?: { chunks: Array<{ text: string }>, selectedIdx: number, armedAction: 'replace' | 'insert-before' | 'insert-after' } | null,
+   *   canUncommit?: boolean,
+   *   hasQuickFix?: boolean,
+   *   appendContext?: { prefix: string, chunkDisplay: string } | null,
    *   autoCommit?: boolean,
    *   recognizing?: boolean,
    *   displayLatex?: string,
@@ -190,10 +182,9 @@ export class MathInkStripUI {
   update(patch) {
     if (typeof patch.strokeCount === 'number') this._strokeCount = patch.strokeCount;
     if (typeof patch.canUndoClear === 'boolean') this._canUndoClear = patch.canUndoClear;
-    if (typeof patch.canReopenLast === 'boolean') this._canReopenLast = patch.canReopenLast;
-    if (typeof patch.quickFixMode === 'boolean') this._quickFixMode = patch.quickFixMode;
-    if ('spliceContext' in patch) this._spliceContext = patch.spliceContext || null;
-    if ('inspectState' in patch) this._inspectState = patch.inspectState || null;
+    if (typeof patch.canUncommit === 'boolean') this._canUncommit = patch.canUncommit;
+    if (typeof patch.hasQuickFix === 'boolean') this._hasQuickFix = patch.hasQuickFix;
+    if ('appendContext' in patch) this._appendContext = patch.appendContext || null;
     if (typeof patch.autoCommit === 'boolean') this._autoCommit = patch.autoCommit;
     if (typeof patch.recognizing === 'boolean') this._recognizing = patch.recognizing;
     if (typeof patch.displayLatex === 'string') this._displayLatex = patch.displayLatex;
@@ -208,33 +199,18 @@ export class MathInkStripUI {
     const theme = this.deps.getTheme();
     this._previewEl.style.color = resolveColor(this.deps.getColor(), theme);
 
-    const isInspecting = Boolean(this._inspectState && this._inspectState.chunks.length > 0);
-    const isSplicing = Boolean(this._spliceContext);
-
-    if (isInspecting) {
-      this._renderInspectChunks(katex);
-    } else if (isSplicing) {
-      this._renderSplicePreview(katex);
+    const isAppending = Boolean(this._appendContext && this._strokeCount > 0);
+    if (isAppending) {
+      this._renderAppendPreview(katex);
     } else {
       this._renderLivePreview(katex);
     }
 
-    this._previewEl.classList.toggle('is-inspect-scroll', isInspecting);
-    this._previewEl.classList.toggle(
-      'is-recognizing',
-      !isInspecting && this._recognizing && this._status.state === 'ready'
-    );
-    this._barRowEl.classList.toggle('is-continuing', isSplicing || isInspecting);
-    this._barRowEl.classList.toggle(
-      'is-quick-fix',
-      !isInspecting && !isSplicing && this._quickFixMode && this._strokeCount === 0
-    );
+    this._previewEl.classList.toggle('is-recognizing', this._recognizing && this._status.state === 'ready');
+    this._barRowEl.classList.toggle('is-continuing', isAppending);
+    this._barRowEl.classList.toggle('is-quick-fix', !isAppending && this._hasQuickFix && this._strokeCount === 0);
 
-    if (isInspecting) {
-      this._renderInspectActions();
-    } else {
-      this._syncAltsStrip(katex);
-    }
+    this._syncAltsStrip(katex);
 
     this._autoBtn.classList.toggle('is-on', this._autoCommit);
     this._autoBtn.setAttribute('aria-pressed', this._autoCommit ? 'true' : 'false');
@@ -243,23 +219,15 @@ export class MathInkStripUI {
       : 'Auto-place on new line: OFF (manual ✓ only)';
 
     const hasStrokes = this._strokeCount > 0;
-    const hasLatex = Boolean(this._displayLatex.trim()) || isInspecting;
-    const canUndo = hasStrokes || this._canUndoClear || this._canReopenLast;
-    this._undoBtn.disabled = isInspecting || !canUndo;
-    if (!hasStrokes && !this._canUndoClear && this._canReopenLast) {
-      this._undoBtn.title = 'Re-open last chunk as ink (Ctrl+Z)';
-      this._undoBtn.setAttribute('aria-label', 'Re-open last chunk as ink');
-    } else {
-      this._undoBtn.title = 'Undo stroke (Ctrl+Z)';
-      this._undoBtn.setAttribute('aria-label', 'Undo last stroke');
-    }
+    const hasLatex = Boolean(this._displayLatex.trim());
+    const canUndo = hasStrokes || this._canUndoClear || this._canUncommit;
+    this._undoBtn.disabled = !canUndo;
+    this._undoBtn.title =
+      !hasStrokes && !this._canUndoClear && this._canUncommit
+        ? 'Uncommit back to ink (Ctrl+Z)'
+        : 'Undo stroke (Ctrl+Z)';
 
-    this._clearBtn.disabled = !hasStrokes && !isInspecting && !isSplicing;
-    this._clearBtn.title = isInspecting
-      ? 'Close chunk editor (Esc)'
-      : isSplicing
-        ? 'Cancel patch (Esc)'
-        : 'Clear ink (Esc — tap Undo to restore)';
+    this._clearBtn.disabled = !hasStrokes;
     this._editBtn.disabled = !hasLatex;
     this._placeBtn.disabled = !hasStrokes;
     this._placeBtn.classList.toggle('is-near-cap', this._nearCap && hasStrokes);
@@ -267,7 +235,7 @@ export class MathInkStripUI {
 
   _renderLivePreview(katex) {
     const pct = Math.round((this._status.progress || 0) * 100);
-    const key = `live|${Boolean(katex)}|${this._status.state}|${this._status.state === 'loading' ? pct : ''}|${this._status.error}|${this._strokeCount > 0 ? 1 : 0}|${this._quickFixMode ? 1 : 0}|${this._displayLatex}`;
+    const key = `live|${Boolean(katex)}|${this._status.state}|${this._status.state === 'loading' ? pct : ''}|${this._status.error}|${this._strokeCount > 0 ? 1 : 0}|${this._displayLatex}`;
     if (key === this._lastPreviewKey) return;
     this._lastPreviewKey = key;
 
@@ -279,7 +247,7 @@ export class MathInkStripUI {
       this._previewEl.innerHTML =
         this._strokeCount > 0
           ? `<span class="ink-strip-hint">Recognizing…</span>`
-          : `<span class="ink-strip-hint">Draw math · Tap equation to edit</span>`;
+          : `<span class="ink-strip-hint">Draw math · Double-tap equation to edit</span>`;
     } else {
       const { html } = renderLatexContent(katex, this._displayLatex, 'math');
       this._previewEl.innerHTML = html;
@@ -287,11 +255,11 @@ export class MathInkStripUI {
     }
   }
 
-  _renderSplicePreview(katex) {
-    const sc = this._spliceContext;
-    if (!sc) return;
-    const ctx = extractNeighborContext(sc.prefix, sc.suffix);
-    const key = `splice|${Boolean(katex)}|${ctx.prevClipped ? 1 : 0}|${ctx.prevSnippet}|${sc.chunkDisplay}|${ctx.nextSnippet}|${ctx.nextClipped ? 1 : 0}|${sc.hint || ''}|${this._strokeCount > 0 ? 1 : 0}`;
+  _renderAppendPreview(katex) {
+    const ac = this._appendContext;
+    if (!ac) return;
+    const ctx = extractNeighborContext(ac.prefix, '');
+    const key = `append|${Boolean(katex)}|${ctx.prevClipped ? 1 : 0}|${ctx.prevSnippet}|${ac.chunkDisplay}`;
     if (key === this._lastPreviewKey) return;
     this._lastPreviewKey = key;
 
@@ -301,103 +269,19 @@ export class MathInkStripUI {
       const dots = ctx.prevClipped ? '<span class="ink-splice-ellipsis">…</span>' : '';
       parts.push(`<span class="ink-splice-muted">${dots}${html}</span>`);
     }
-    if (sc.chunkDisplay) {
-      const { html } = renderLatexContent(katex, sc.chunkDisplay, 'math');
+    if (ac.chunkDisplay) {
+      const { html } = renderLatexContent(katex, ac.chunkDisplay, 'math');
       parts.push(`<span class="ink-splice-slot">${html}</span>`);
     } else {
-      const placeholder = this._strokeCount > 0 ? '…' : sc.hint || 'Draw here';
-      parts.push(`<span class="ink-splice-slot"><span class="ink-strip-hint">${this._escape(placeholder)}</span></span>`);
-    }
-    if (ctx.nextSnippet) {
-      const { html } = renderLatexContent(katex, ctx.nextSnippet, 'math');
-      const dots = ctx.nextClipped ? '<span class="ink-splice-ellipsis">…</span>' : '';
-      parts.push(`<span class="ink-splice-muted">${html}${dots}</span>`);
+      parts.push(`<span class="ink-splice-slot"><span class="ink-strip-hint">…</span></span>`);
     }
 
     this._previewEl.innerHTML = `<span class="ink-splice-wrap">${parts.join('')}</span>`;
-    const slotEl = this._previewEl.querySelector('.ink-splice-slot');
-    if (slotEl) {
-      slotEl.scrollIntoView({ inline: 'center', block: 'nearest' });
-    }
-  }
-
-  _renderInspectChunks(katex) {
-    const st = this._inspectState;
-    if (!st) return;
-    const key = `inspect|${Boolean(katex)}|${st.selectedIdx}|${st.chunks.map((c) => c.text).join('||')}`;
-    if (key === this._lastPreviewKey) return;
-    this._lastPreviewKey = key;
-
-    const stripEl = document.createElement('div');
-    stripEl.className = 'ink-token-strip';
-
-    let selectedBtn = null;
-    for (let i = 0; i < st.chunks.length; i++) {
-      const chunk = st.chunks[i];
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `ink-token-pill${i === st.selectedIdx ? ' is-selected' : ''}`;
-      btn.title = `Select chunk: ${chunk.text}`;
-      const { html } = renderLatexContent(katex, chunk.text, 'math');
-      btn.innerHTML = html;
-      btn.addEventListener('click', () => this.deps.onInspectSelectChunk(i));
-      stripEl.appendChild(btn);
-      if (i === st.selectedIdx) selectedBtn = btn;
-    }
-
-    this._previewEl.innerHTML = '';
-    this._previewEl.appendChild(stripEl);
-    if (selectedBtn) {
-      selectedBtn.scrollIntoView({ inline: 'center', block: 'nearest' });
-    }
-  }
-
-  _renderInspectActions() {
-    const armed = this._inspectState?.armedAction || 'replace';
-    const key = `inspect-actions|${armed}`;
-    this._altsEl.classList.remove('hidden');
-    if (key === this._lastAltsKey) return;
-    this._lastAltsKey = key;
-
-    this._altsEl.innerHTML = '';
-
-    const hint = document.createElement('span');
-    hint.className = 'ink-inspect-hint';
-    hint.textContent =
-      armed === 'insert-before'
-        ? 'Draw to insert before'
-        : armed === 'insert-after'
-          ? 'Draw to insert after'
-          : 'Draw to replace';
-    this._altsEl.appendChild(hint);
-
-    const addBtn = (label, title, cls, onClick) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `ink-patch-btn${cls ? ` ${cls}` : ''}`;
-      btn.textContent = label;
-      btn.title = title;
-      btn.addEventListener('click', onClick);
-      this._altsEl.appendChild(btn);
-    };
-
-    addBtn(
-      '+←',
-      'Insert by drawing before selected chunk',
-      armed === 'insert-before' ? 'is-primary' : '',
-      () => this.deps.onInspectToggleArm('insert-before')
-    );
-    addBtn(
-      '→+',
-      'Insert by drawing after selected chunk',
-      armed === 'insert-after' ? 'is-primary' : '',
-      () => this.deps.onInspectToggleArm('insert-after')
-    );
-    addBtn('⌫', 'Delete selected chunk', 'is-danger', () => this.deps.onInspectDelete());
+    this._previewEl.scrollLeft = this._previewEl.scrollWidth;
   }
 
   _syncAltsStrip(katex) {
-    const show = this._alternatives.length > 1 && (this._strokeCount > 0 || this._quickFixMode);
+    const show = this._alternatives.length > 1 && (this._strokeCount > 0 || this._hasQuickFix);
     this._altsEl.classList.toggle('hidden', !show);
     if (!show) {
       if (this._lastAltsKey !== '') {

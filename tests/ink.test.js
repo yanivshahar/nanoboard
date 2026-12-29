@@ -20,12 +20,8 @@ import {
   detectScribbleErase,
   computeCommittedPlacement,
   findContinuationTarget,
-  pickChunkIndexForTap,
-  isFarOutsideInspectedNode,
   orderStrokesSpatially,
-  transformCachedStrokes,
 } from '../src/ink/geometry.js';
-import { InkSessionCache } from '../src/ink/sessionCache.js';
 
 const ASSETS_DIR = path.resolve('src/ink/assets');
 const VECTOR_CANDIDATES = [
@@ -285,11 +281,7 @@ test('tokenizeLatexTopLevel + chunkLatexTerms + extractNeighborContext enable ca
     ]
   );
 
-  // Character-span weighted tap mapping
-  assert.equal(pickChunkIndexForTap(55, { minX: 50, maxX: 250 }, chunks, longEq.length), 0);
-  assert.equal(pickChunkIndexForTap(245, { minX: 50, maxX: 250 }, chunks, longEq.length), 4);
-
-  // Neighbor context keeps splice bar calm on long equations
+  // Neighbor context keeps append bar calm on long equations
   const ctx = extractNeighborContext('a + b + c', '+ d + e');
   assert.deepEqual(ctx, {
     prevSnippet: '+ c',
@@ -297,11 +289,6 @@ test('tokenizeLatexTopLevel + chunkLatexTerms + extractNeighborContext enable ca
     nextSnippet: '+ d',
     nextClipped: true,
   });
-
-  // Escape guardrail: nearby rewrite stays in Inspect, far jump escapes to new equation
-  const nodeBounds = { minX: 100, minY: 100, maxX: 300, maxY: 140 };
-  assert.equal(isFarOutsideInspectedNode([150, 190], nodeBounds, 1.0), false);
-  assert.equal(isFarOutsideInspectedNode([150, 320], nodeBounds, 1.0), true);
 
   // Splice joiner keeps safe spacing around commands
   assert.equal(joinSpliceLatex('\\alpha', 'x', '+ 1'), '\\alpha x + 1');
@@ -339,35 +326,4 @@ test('orderStrokesSpatially fixes retroactive strokes while preserving fractions
   const r2c2 = [[60, 65], [75, 90]];
   const mat = [r1c1, r1c2, r2c1, r2c2];
   assert.deepEqual(orderStrokesSpatially(mat), mat);
-});
-
-test('transformCachedStrokes + InkSessionCache preserve chunk invariants', () => {
-  const moved = transformCachedStrokes(
-    [[[10, 20], [30, 40]]],
-    { x: 10, y: 20, scale: 1 },
-    { x: 50, y: 60, scale: 2 }
-  );
-  assert.deepEqual(moved, [[[50, 60], [90, 100]]]);
-
-  const cache = new InkSessionCache(2);
-  cache.remember({
-    id: 'tex_a',
-    strokes: [[[0, 0], [10, 10]]],
-    pointCount: 120,
-    content: 'x+1 = 0',
-    displayLatex: 'x+1 = 0',
-    splicePrefix: 'x+1',
-    spliceSuffix: '',
-    alternatives: [{ raw: '=0', chipDisplay: '= 0', display: 'x+1 = 0', commit: 'x+1 = 0' }],
-    selectedIdx: 0,
-    itemX: 0,
-    itemY: 0,
-    itemScale: 1,
-    bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 },
-    isSplice: true,
-  });
-  const liveItem = { id: 'tex_a', type: 'latex', content: 'x+1 = 0', deleted: false };
-  assert.equal(cache.isFreshForItem(cache.get('tex_a'), liveItem), true);
-  assert.equal(cache.get('tex_a').splicePrefix, 'x+1');
-  assert.equal(cache.isFreshForItem(cache.get('tex_a'), { ...liveItem, content: 'x+2' }), false);
 });

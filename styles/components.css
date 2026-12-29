@@ -316,11 +316,6 @@
   background: color-mix(in srgb, var(--selection-stroke) 6%, transparent);
 }
 
-.latex-node.is-ink-hidden {
-  visibility: hidden;
-  pointer-events: none;
-}
-
 .latex-node.is-ink-measure {
   visibility: hidden;
   pointer-events: none;
@@ -764,11 +759,6 @@
   opacity: 0.65;
 }
 
-.ink-bar-preview.is-inspect-scroll {
-  mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
-}
-
 .ink-bar-preview .katex-display {
   margin: 0;
   text-align: left;
@@ -973,98 +963,6 @@
   border: 1px dashed var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   min-height: 24px;
-}
-
-/* Modular Token Inspect strip inside top bar */
-.ink-token-strip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 0;
-}
-
-.ink-token-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 28px;
-  padding: 2px 7px;
-  border-radius: 7px;
-  border: 1px solid var(--ui-border);
-  background: var(--input-bg);
-  color: inherit;
-  font-size: 16px;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: border-color var(--transition-fast), background-color var(--transition-fast);
-}
-
-.ink-token-pill .katex-display {
-  margin: 0;
-  display: inline-block;
-}
-
-.ink-token-pill .katex {
-  font-size: 0.9em;
-}
-
-.ink-token-pill:hover {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-}
-
-.ink-token-pill.is-selected {
-  border-color: var(--accent);
-  background: var(--ui-surface-active);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-/* Token patch action & quick-symbol chips */
-.ink-patch-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-height: 28px;
-  padding: 2px 9px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--ui-border);
-  background: var(--ui-surface-solid);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-  color: var(--ink-primary);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.ink-patch-btn:hover {
-  background: var(--ui-surface-hover);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-}
-
-.ink-patch-btn.is-primary {
-  border-color: var(--accent);
-  background: var(--ui-surface-active);
-  color: var(--accent);
-}
-
-.ink-patch-btn.is-danger {
-  color: var(--danger);
-}
-
-.ink-patch-btn.is-danger:hover {
-  background: var(--danger-bg);
-  border-color: var(--danger);
-}
-
-.ink-inspect-hint {
-  font-size: 12px;
-  color: var(--ink-muted);
-  padding: 0 4px 0 2px;
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 /* Mobile-only compact bottom-left zoom capsule (desktop already has toolbar zoom + wheel) */

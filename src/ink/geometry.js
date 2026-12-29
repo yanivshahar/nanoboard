@@ -263,58 +263,6 @@ export function findContinuationTarget(startPt, candidates, viewportScale = 1) {
 }
 
 /**
- * Map a horizontal tap coordinate on a committed `.latex-node` to the closest semantic chunk,
- * weighted by each chunk's source character span so wide vs narrow terms map accurately.
- * @param {number} tapWx
- * @param {{ minX: number, maxX: number }} bounds
- * @param {Array<{ text: string, start: number, end: number }>} chunks
- * @param {number} [totalLen]
- * @returns {number}
- */
-export function pickChunkIndexForTap(tapWx, bounds, chunks, totalLen) {
-  if (!bounds || !chunks || chunks.length <= 1) return 0;
-  const width = Math.max(1, bounds.maxX - bounds.minX);
-  const ratio = Math.max(0, Math.min(0.9999, (tapWx - bounds.minX) / width));
-  const span = Math.max(1, totalLen || chunks[chunks.length - 1].end || 1);
-  const targetChar = ratio * span;
-
-  let bestIdx = 0;
-  let bestDist = Infinity;
-  for (let i = 0; i < chunks.length; i++) {
-    const mid = (chunks[i].start + chunks[i].end) * 0.5;
-    if (targetChar >= chunks[i].start && targetChar <= chunks[i].end) return i;
-    const d = Math.abs(targetChar - mid);
-    if (d < bestDist) {
-      bestDist = d;
-      bestIdx = i;
-    }
-  }
-  return bestIdx;
-}
-
-/**
- * Determine whether a drag starting at `startPt` is far enough outside an inspected equation
- * to escape Inspect mode into a brand-new equation (instead of rewriting the selected chunk).
- * Generous vertical margin (`4h` below) keeps comfortable below-equation handwriting working.
- *
- * @param {[number, number]} startPt
- * @param {{ minX: number, minY: number, maxX: number, maxY: number }} bounds
- * @param {number} [viewportScale=1]
- * @returns {boolean}
- */
-export function isFarOutsideInspectedNode(startPt, bounds, viewportScale = 1) {
-  if (!startPt || !bounds) return false;
-  const vScale = Math.max(0.15, viewportScale || 1);
-  const h = Math.max(26 / vScale, Math.min(95 / vScale, (bounds.maxY - bounds.minY) * 0.7));
-  const [wx, wy] = startPt;
-  if (wy > bounds.maxY + 4.2 * h) return true;
-  if (wy < bounds.minY - 3.5 * h) return true;
-  if (wx > bounds.maxX + 6.0 * h) return true;
-  if (wx < bounds.minX - 4.0 * h) return true;
-  return false;
-}
-
-/**
  * Guarded Disjoint X-Cluster Spatial Stroke Ordering for CTC inference:
  * - Merges strokes whose `[minX, maxX]` X-intervals overlap transitively into X-clusters.
  * - Preserves exact chronological draw order INSIDE each cluster (protects `\frac`, `\sqrt`,
@@ -390,34 +338,6 @@ export function orderStrokesSpatially(strokes) {
     }
   }
   return ordered;
-}
-
-/**
- * Affine-transform cached raw strokes if the committed LaTeX node was dragged or scaled
- * between commit and re-hydration.
- *
- * @param {Array<Array<[number, number]>>} strokes
- * @param {{ x: number, y: number, scale: number }} from
- * @param {{ x: number, y: number, scale: number }} to
- * @returns {Array<Array<[number, number]>>}
- */
-export function transformCachedStrokes(strokes, from, to) {
-  const fromScale = from.scale > 0 ? from.scale : 1;
-  const toScale = to.scale > 0 ? to.scale : 1;
-  const sRatio = toScale / fromScale;
-  const samePos = Math.abs(to.x - from.x) < 1e-3 && Math.abs(to.y - from.y) < 1e-3;
-  const sameScale = Math.abs(sRatio - 1) < 1e-3;
-
-  if (samePos && sameScale) {
-    return strokes.map((pts) => pts.map(([x, y]) => [x, y]));
-  }
-
-  return strokes.map((pts) =>
-    pts.map(([x, y]) => [
-      round2(to.x + (x - from.x) * sRatio),
-      round2(to.y + (y - from.y) * sRatio),
-    ])
-  );
 }
 
 /**
