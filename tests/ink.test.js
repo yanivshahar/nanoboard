@@ -244,12 +244,33 @@ test('findContinuationTarget is append-only on right edge with strict non-oscill
   };
   // Continuing right after equation -> append mode
   assert.deepEqual(findContinuationTarget([230, 120], [node], 1.0), { id: 'tex_1', mode: 'append' });
+  // Starting right beside the last visible glyph (inside .latex-node 10px right padding) -> append mode!
+  assert.deepEqual(findContinuationTarget([188, 120], [node], 1.0), { id: 'tex_1', mode: 'append' });
   // Touching equation body -> MUST NOT explode/append
   assert.equal(findContinuationTarget([90, 120], [node], 1.0), null);
   // Drawing a new line below (same point that triggers auto-commit) -> MUST NOT re-attach!
   assert.equal(findContinuationTarget([55, 225], [node], 1.0), null);
   // Far right (same point that triggers auto-commit) -> MUST NOT re-attach!
   assert.equal(findContinuationTarget([400, 120], [node], 1.0), null);
+
+  // Large scaled equation (e.g. `\int` at scale 2.8) while zoomed in 2x -> right padding & normal space both attach
+  const tallNode = {
+    id: 'tex_tall',
+    bounds: { minX: 50, minY: 100, maxX: 400, maxY: 260 },
+    scale: 2.8,
+  };
+  assert.deepEqual(findContinuationTarget([360, 180], [tallNode], 2.0), { id: 'tex_tall', mode: 'append' });
+  assert.deepEqual(findContinuationTarget([520, 180], [tallNode], 2.0), { id: 'tex_tall', mode: 'append' });
+  assert.equal(findContinuationTarget([200, 180], [tallNode], 2.0), null);
+
+  // Narrow 1-character node (`x`) protects its center for double-tap / hold-to-move
+  const narrowNode = {
+    id: 'tex_x',
+    bounds: { minX: 100, minY: 100, maxX: 150, maxY: 150 },
+    scale: 1.5,
+  };
+  assert.equal(findContinuationTarget([120, 125], [narrowNode], 1.0), null);
+  assert.deepEqual(findContinuationTarget([142, 125], [narrowNode], 1.0), { id: 'tex_x', mode: 'append' });
 });
 
 test('tokenizeLatexTopLevel + chunkLatexTerms + extractNeighborContext enable calm semantic chunks', () => {

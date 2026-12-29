@@ -25,6 +25,8 @@ export class LatexOverlay {
     this.remoteDrafts = new Map();
     /** @type {string | null} */
     this._continuingId = null;
+    /** @type {string | null} */
+    this._draggingId = null;
     /** @type {HTMLElement | null} */
     this._measureEl = null;
     /** @type {HTMLElement | null} */
@@ -205,6 +207,7 @@ export class LatexOverlay {
     entry.el.style.color = resolveColor(item.color, theme);
     entry.el.classList.toggle('is-selected', item.id === selectedId);
     entry.el.classList.toggle('is-ink-continuing', item.id === this._continuingId);
+    entry.el.classList.toggle('is-ink-dragging', item.id === this._draggingId);
 
     if (mode === 'mixed' && typeof item.width === 'number' && item.width > 0) {
       entry.el.style.width = `${item.width}px`;
@@ -298,6 +301,19 @@ export class LatexOverlay {
     this._continuingId = id || null;
     const next = this._continuingId ? this.nodes.get(this._continuingId) : null;
     if (next) next.el.classList.add('is-ink-continuing');
+  }
+
+  /**
+   * Show lifted drag feedback on a LaTeX node being moved via tap-and-hold in Math Ink.
+   * @param {string | null} id
+   */
+  setDraggingId(id) {
+    if (this._draggingId === id) return;
+    const prev = this._draggingId ? this.nodes.get(this._draggingId) : null;
+    if (prev) prev.el.classList.remove('is-ink-dragging');
+    this._draggingId = id || null;
+    const next = this._draggingId ? this.nodes.get(this._draggingId) : null;
+    if (next) next.el.classList.add('is-ink-dragging');
   }
 
   /**

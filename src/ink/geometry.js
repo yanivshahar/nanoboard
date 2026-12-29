@@ -237,19 +237,32 @@ export function findContinuationTarget(startPt, candidates, viewportScale = 1) {
     const c = candidates[i];
     const b = c.bounds;
     if (!b) continue;
+    const nodeW = Math.max(1, b.maxX - b.minX);
     const nodeH = Math.max(1, b.maxY - b.minY);
-    const charH = Math.max(22 / vScale, Math.min(90 / vScale, nodeH * 0.7));
+    const nodeScale = Math.max(0.4, c.scale || 1);
+
+    // Account for `.latex-node` horizontal padding (10px * scale) so starting right beside
+    // the last visible glyph (or `\int` waist) reliably attaches without firing on the body.
+    const visualMaxX = Math.max(b.minX + nodeW * 0.5, b.maxX - 10 * nodeScale);
+
+    // Scale lane with the equation's own world height (never crushed when zoomed in)
+    const zoomFloorScale = Math.min(1, vScale);
+    const charH = Math.max(24 / vScale, Math.min(160 / zoomFloorScale, nodeH * 0.72));
+    const vMargin = 0.55 * Math.min(charH, 100 / zoomFloorScale);
+
+    const minAppendX = Math.max(b.minX + nodeW * 0.6, visualMaxX - 0.35 * charH);
+    const maxAppendX = b.maxX + 2.4 * charH;
 
     // Strictly right-edge baseline append lane (never explodes body strokes)
     const inAppend =
-      wx >= b.maxX - 0.25 * charH &&
-      wx <= b.maxX + 2.2 * charH &&
-      wy >= b.minY - 0.55 * charH &&
-      wy <= b.maxY + 0.55 * charH;
+      wx >= minAppendX &&
+      wx <= maxAppendX &&
+      wy >= b.minY - vMargin &&
+      wy <= b.maxY + vMargin;
     if (!inAppend) continue;
 
     const centerY = (b.minY + b.maxY) * 0.5;
-    const dx = wx - b.maxX;
+    const dx = wx - visualMaxX;
     const dy = wy - centerY;
     const distSq = dx * dx + dy * dy;
 

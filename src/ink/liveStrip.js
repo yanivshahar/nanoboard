@@ -199,7 +199,7 @@ export class MathInkStripUI {
     const theme = this.deps.getTheme();
     this._previewEl.style.color = resolveColor(this.deps.getColor(), theme);
 
-    const isAppending = Boolean(this._appendContext && this._strokeCount > 0);
+    const isAppending = Boolean(this._appendContext);
     if (isAppending) {
       this._renderAppendPreview(katex);
     } else {
@@ -247,7 +247,7 @@ export class MathInkStripUI {
       this._previewEl.innerHTML =
         this._strokeCount > 0
           ? `<span class="ink-strip-hint">Recognizing…</span>`
-          : `<span class="ink-strip-hint">Draw math · Double-tap equation to edit</span>`;
+          : `<span class="ink-strip-hint">Draw math · Hold box to move · Double-tap to edit</span>`;
     } else {
       const { html } = renderLatexContent(katex, this._displayLatex, 'math');
       this._previewEl.innerHTML = html;

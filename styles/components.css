@@ -330,6 +330,19 @@
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
+.latex-node.is-ink-dragging {
+  border-color: var(--accent);
+  border-style: dashed;
+  background: color-mix(in srgb, var(--accent) 9%, var(--ui-surface-solid));
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
+  z-index: 4;
+}
+
+body.math-ink-dragging #board-stage,
+body.math-ink-dragging .latex-node {
+  cursor: grabbing !important;
+}
+
 .latex-node.is-just-committed {
   animation: ink-commit-fade 120ms ease-out;
 }

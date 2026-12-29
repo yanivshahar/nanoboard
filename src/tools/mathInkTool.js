@@ -1,16 +1,19 @@
 import { MathInkRecognizer } from '../ink/recognizer.js?v=10';
-import { MathInkStripUI } from '../ink/liveStrip.js?v=10';
+import { MathInkStripUI } from '../ink/liveStrip.js?v=11';
 import {
   computeStrokesBounds,
   computeCommittedPlacement,
   detectScribbleErase,
   findContinuationTarget,
   shouldAutoCommitNewStroke,
-} from '../ink/geometry.js?v=10';
+} from '../ink/geometry.js?v=11';
 import { joinContinuationLatex } from '../ink/mathAst.js?v=10';
+import { cloneItem } from '../core/state.js';
 import { makeId, round2 } from '../core/id.js';
 
 const RECOGNIZE_DEBOUNCE_MS = 110;
+const HOLD_MOVE_MS = 300;
+const DRAG_SYNC_THROTTLE_MS = 75;
 const TOUCH_HINT_KEY = 'nanoboard.mathink.hintShown';
 
 /**
@@ -38,6 +41,7 @@ const TOUCH_HINT_KEY = 'nanoboard.mathink.hintShown';
  *   autoCommit?: boolean,
  *   onAutoCommitChange?: (enabled: boolean) => void,
  *   onUndoBoard: () => boolean,
+ *   onPushHistory?: (before: Array<import('../model/types.js').BoardItem | null>, after: Array<import('../model/types.js').BoardItem | null>) => void,
  *   onCommitLatex: (payload: {
  *     id: string | null,
  *     wx?: number,
@@ -72,6 +76,21 @@ export function createMathInkTool(deps) {
   let lastCleared = null;
   /** @type {any} */
   let activeStroke = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let holdTimer = null;
+  /**
+   * Transient press-and-hold move gesture on a committed LaTeX box (never a persistent mode).
+   * @type {{
+   *   id: string,
+   *   startItem: import('../model/types.js').LatexItem,
+   *   latestItem: import('../model/types.js').LatexItem,
+   *   startWx: number,
+   *   startWy: number,
+   *   lastSyncAt: number,
+   *   moved: boolean,
+   * } | null}
+   */
+  let draggingNode = null;
 
   /**
    * Single reference to the most recently committed Math Ink chunk (local RAM only).
@@ -138,6 +157,60 @@ export function createMathInkTool(deps) {
       return null;
     }
     return lastCommit;
+  }
+
+  function clearHoldTimer() {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+  }
+
+  function startHoldDrag(latexId, wx, wy) {
+    if (mode.kind !== 'idle' || sessionStrokes.length > 0 || draggingNode) return;
+    const item = deps.state.get(latexId);
+    if (!item || item.deleted || item.type !== 'latex') return;
+    activeStroke = null;
+    draggingNode = {
+      id: item.id,
+      startItem: /** @type {import('../model/types.js').LatexItem} */ (cloneItem(item)),
+      latestItem: /** @type {import('../model/types.js').LatexItem} */ (cloneItem(item)),
+      startWx: wx,
+      startWy: wy,
+      lastSyncAt: 0,
+      moved: false,
+    };
+    deps.latexOverlay.setDraggingId(item.id);
+    document.body.classList.add('math-ink-dragging');
+    try {
+      navigator.vibrate?.(12);
+    } catch {
+      // Ignore vibration errors on unsupported browsers
+    }
+  }
+
+  function finishHoldDrag(commit) {
+    if (!draggingNode) return;
+    const d = draggingNode;
+    draggingNode = null;
+    deps.latexOverlay.setDraggingId(null);
+    document.body.classList.remove('math-ink-dragging');
+
+    if (commit && d.moved) {
+      isLocalBoardOp = true;
+      const finalSaved = deps.state.upsertLocal(d.latestItem, deps.getClientId());
+      isLocalBoardOp = false;
+      deps.onPushHistory?.([d.startItem], [finalSaved]);
+      if (lastCommit) {
+        lastCommit.canUncommitToInk = false;
+        syncBar();
+      }
+    } else if (!commit && d.moved) {
+      isLocalBoardOp = true;
+      deps.state.upsertLocal(d.startItem, deps.getClientId());
+      isLocalBoardOp = false;
+      deps.latexOverlay.applyPreview(d.id, { x: d.startItem.x, y: d.startItem.y });
+    }
   }
 
   function syncOverlay() {
@@ -511,6 +584,8 @@ export function createMathInkTool(deps) {
   }
 
   function finishAndHide() {
+    clearHoldTimer();
+    finishHoldDrag(false);
     activeStroke = null;
     if (sessionStrokes.length > 0 && (currentCommitLatex || currentDisplayLatex).trim()) {
       persistCurrentSession({ keepActiveStroke: false, showQuickFix: false });
@@ -565,6 +640,8 @@ export function createMathInkTool(deps) {
    * so tap #1 never leaves a stray dot stroke or dangling append halo.
    */
   function cancelTapDot() {
+    clearHoldTimer();
+    finishHoldDrag(false);
     if (activeStroke?.activatedAppend) {
       clearSession(false);
       return;
@@ -573,7 +650,7 @@ export function createMathInkTool(deps) {
     if (sessionStrokes.length > 0) {
       const last = sessionStrokes[sessionStrokes.length - 1];
       const b = computeStrokesBounds([last.rawPoints]);
-      const dotTol = 6 / Math.max(0.15, deps.viewport.scale);
+      const dotTol = 10 / Math.max(0.15, deps.viewport.scale);
       if (b && b.w <= dotTol && b.h <= dotTol) {
         sessionStrokes.pop();
         if (sessionStrokes.length === 0) {
@@ -596,9 +673,7 @@ export function createMathInkTool(deps) {
     if (stroke.startsNewLine) {
       stroke.startsNewLine = false;
       persistCurrentSession({ keepActiveStroke: true, showQuickFix: false });
-      mode = { kind: 'drawing', append: null };
-      syncOverlay();
-      return;
+      // Fall through to idle -> drawing so right-edge append attaches when jumping to another box
     }
 
     if (mode.kind === 'idle') {
@@ -741,6 +816,8 @@ export function createMathInkTool(deps) {
 
     onDeactivate(nextToolId) {
       isActiveTool = false;
+      clearHoldTimer();
+      finishHoldDrag(false);
       activeStroke = null;
       if (nextToolId === 'pan' && sessionStrokes.length > 0) {
         syncCanvasGhostInk();
@@ -751,6 +828,8 @@ export function createMathInkTool(deps) {
 
     onPointerDown(ev) {
       lastCleared = null;
+      clearHoldTimer();
+      finishHoldDrag(false);
 
       if (!isActiveTool) {
         isActiveTool = true;
@@ -765,7 +844,7 @@ export function createMathInkTool(deps) {
         } catch {
           // ignore storage restrictions
         }
-        deps.onToast('Draw at right edge to continue · Double-tap equation to edit');
+        deps.onToast('Draw at right edge to continue · Hold box to move · Double-tap to edit');
       }
 
       const id = makeId('ink');
@@ -782,21 +861,26 @@ export function createMathInkTool(deps) {
         shouldAutoCommitNewStroke(pt, existingRaw, deps.viewport.scale);
 
       let appendTarget = null;
-      if (mode.kind === 'idle') {
-        const candidates = deps.latexOverlay.getAllLatexBounds().map((c) => ({
-          id: c.id,
-          bounds: c.bounds,
-          scale: c.item.scale || 1,
-        }));
+      if (mode.kind === 'idle' || startsNewLine) {
+        const excludeId = startsNewLine && mode.kind === 'drawing' ? mode.append?.targetId : null;
+        const candidates = deps.latexOverlay
+          .getAllLatexBounds()
+          .filter((c) => c.id !== excludeId)
+          .map((c) => ({
+            id: c.id,
+            bounds: c.bounds,
+            scale: c.item.scale || 1,
+          }));
         appendTarget = findContinuationTarget(pt, candidates, deps.viewport.scale);
       }
 
+      const isTouchLike = ev.originalEvent?.pointerType !== 'mouse';
       activeStroke = {
         id,
         rawPoints: [pt],
         startSx: ev.sx,
         startSy: ev.sy,
-        showThresholdPx: ev.latexId ? 6 : 2.5,
+        showThresholdPx: ev.latexId ? (isTouchLike ? 8 : 6) : 2.5,
         shown: false,
         began: false,
         startsNewLine,
@@ -813,13 +897,47 @@ export function createMathInkTool(deps) {
           deleted: false,
         },
       };
+
+      // Arm press-and-hold move on a committed equation box when idle
+      if (mode.kind === 'idle' && sessionStrokes.length === 0 && ev.latexId) {
+        const holdId = ev.latexId;
+        const holdWx = ev.wx;
+        const holdWy = ev.wy;
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          if (!activeStroke || activeStroke.shown) return;
+          startHoldDrag(holdId, holdWx, holdWy);
+        }, HOLD_MOVE_MS);
+      }
     },
 
     onPointerMove(ev) {
+      if (draggingNode) {
+        const dx = ev.wx - draggingNode.startWx;
+        const dy = ev.wy - draggingNode.startWy;
+        if (!draggingNode.moved && Math.hypot(dx, dy) * deps.viewport.scale < 2) return;
+        draggingNode.moved = true;
+
+        const nx = round2(draggingNode.startItem.x + dx);
+        const ny = round2(draggingNode.startItem.y + dy);
+        deps.latexOverlay.applyPreview(draggingNode.id, { x: nx, y: ny });
+        draggingNode.latestItem = { ...draggingNode.startItem, x: nx, y: ny };
+
+        const now = Date.now();
+        if (now - draggingNode.lastSyncAt >= DRAG_SYNC_THROTTLE_MS) {
+          draggingNode.lastSyncAt = now;
+          isLocalBoardOp = true;
+          deps.state.upsertLocal(draggingNode.latestItem, deps.getClientId());
+          isLocalBoardOp = false;
+        }
+        return;
+      }
+
       if (!activeStroke) return;
       if (!activeStroke.shown) {
         const threshold = activeStroke.showThresholdPx || 2.5;
         if (Math.hypot(ev.sx - activeStroke.startSx, ev.sy - activeStroke.startSy) >= threshold) {
+          clearHoldTimer();
           activeStroke.shown = true;
           activeStroke.began = true;
           beginStroke(activeStroke);
@@ -842,6 +960,11 @@ export function createMathInkTool(deps) {
     },
 
     onPointerUp() {
+      clearHoldTimer();
+      if (draggingNode) {
+        finishHoldDrag(true);
+        return;
+      }
       if (!activeStroke) return;
       const finished = activeStroke;
       activeStroke = null;
@@ -872,6 +995,11 @@ export function createMathInkTool(deps) {
     },
 
     onCancel() {
+      clearHoldTimer();
+      if (draggingNode) {
+        finishHoldDrag(false);
+        return;
+      }
       if (!activeStroke) return;
       const wasShown = activeStroke.shown;
       const startedAppend = activeStroke.activatedAppend;

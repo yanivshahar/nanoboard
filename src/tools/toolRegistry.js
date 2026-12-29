@@ -10,6 +10,7 @@ export class ToolRegistry {
    *   viewport: import('../core/viewport.js').Viewport,
    *   history: import('../core/history.js').HistoryManager,
    *   isModalOrEditorOpen: () => boolean,
+   *   hitTestLatex?: (wx: number, wy: number) => string | null,
    *   onOpenLatexNode: (id: string) => void,
    *   onToggleTheme: () => void,
    *   onDeleteSelected: () => void,
@@ -45,8 +46,8 @@ export class ToolRegistry {
     this._tempPanPointerId = null;
     this._tempPanLast = { x: 0, y: 0 };
 
-    // Touch double-tap detection for LaTeX nodes
-    this._lastLatexTap = { id: null, time: 0 };
+    // Unified double-tap / double-click detection for LaTeX nodes (immune to setPointerCapture retargeting)
+    this._lastLatexTap = { id: null, time: 0, sx: 0, sy: 0 };
 
     this._bindEvents();
   }
@@ -138,10 +139,14 @@ export class ToolRegistry {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const world = this.deps.viewport.screenToWorld(sx, sy);
-    const target = /** @type {HTMLElement | null} */ (e.target instanceof HTMLElement ? e.target : null);
-    const latexEl = target ? target.closest('.latex-node') : null;
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    const latexEl = /** @type {HTMLElement | null} */ (target ? target.closest('.latex-node') : null);
     const isResizeHandle = Boolean(target && target.closest('.latex-resize-handle'));
     const isWidthHandle = Boolean(target && target.closest('.latex-width-handle'));
+    const latexId =
+      (latexEl && latexEl.dataset.id) ||
+      this.deps.hitTestLatex?.(world.x, world.y) ||
+      null;
     return {
       originalEvent: e,
       sx,
@@ -149,8 +154,8 @@ export class ToolRegistry {
       wx: world.x,
       wy: world.y,
       pressure: typeof e.pressure === 'number' ? e.pressure : 0.5,
-      latexEl: /** @type {HTMLElement | null} */ (latexEl),
-      latexId: latexEl ? latexEl.dataset.id || null : null,
+      latexEl,
+      latexId,
       isResizeHandle,
       isWidthHandle,
     };
@@ -221,22 +226,31 @@ export class ToolRegistry {
 
     const toolEv = this._makeToolEvent(e);
 
-    // Quick touch double-tap on a LaTeX node opens editor immediately (except when erasing)
+    // Unified double-tap / double-click on a LaTeX node opens editor directly across mouse,
+    // trackpad, touch, and stylus (needed because setPointerCapture retargets native dblclick)
     if (
-      e.pointerType !== 'mouse' &&
       toolEv.latexId &&
       !toolEv.isResizeHandle &&
       !toolEv.isWidthHandle &&
-      this.activeToolId !== 'eraser'
+      this.activeToolId !== 'eraser' &&
+      this.activeToolId !== 'latex'
     ) {
       const now = Date.now();
-      if (this._lastLatexTap.id === toolEv.latexId && now - this._lastLatexTap.time < 340) {
-        this._lastLatexTap = { id: null, time: 0 };
+      const tapDist = Math.hypot(sx - this._lastLatexTap.sx, sy - this._lastLatexTap.sy);
+      if (
+        this._lastLatexTap.id === toolEv.latexId &&
+        now - this._lastLatexTap.time < 420 &&
+        tapDist < 32
+      ) {
+        this._lastLatexTap = { id: null, time: 0, sx: 0, sy: 0 };
+        e.preventDefault();
         this.getActiveTool()?.cancelTapDot?.();
         this.deps.onOpenLatexNode(toolEv.latexId);
         return;
       }
-      this._lastLatexTap = { id: toolEv.latexId, time: now };
+      this._lastLatexTap = { id: toolEv.latexId, time: now, sx, sy };
+    } else if (!toolEv.latexId) {
+      this._lastLatexTap = { id: null, time: 0, sx: 0, sy: 0 };
     }
 
     this._primaryPointerId = e.pointerId;
@@ -296,6 +310,13 @@ export class ToolRegistry {
     }
 
     if (this._primaryPointerId === e.pointerId) {
+      // If pointer dragged significantly, it wasn't a tap — clear pending double-tap state
+      if (
+        this._lastLatexTap.id &&
+        Math.hypot(sx - this._lastLatexTap.sx, sy - this._lastLatexTap.sy) >= 10
+      ) {
+        this._lastLatexTap = { id: null, time: 0, sx: 0, sy: 0 };
+      }
       this.getActiveTool()?.onPointerMove?.(this._makeToolEvent(e));
     }
   }
@@ -352,12 +373,19 @@ export class ToolRegistry {
   _onDoubleClick(e) {
     if (this.deps.isModalOrEditorOpen()) return;
     if (this.activeToolId === 'eraser') return;
-    const target = /** @type {HTMLElement | null} */ (e.target instanceof HTMLElement ? e.target : null);
-    const latexEl = target ? target.closest('.latex-node') : null;
-    if (latexEl && latexEl.dataset.id) {
+    const rect = this.stageEl.getBoundingClientRect();
+    const world = this.deps.viewport.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    const latexEl = /** @type {HTMLElement | null} */ (target ? target.closest('.latex-node') : null);
+    const latexId =
+      (latexEl && latexEl.dataset.id) ||
+      this.deps.hitTestLatex?.(world.x, world.y) ||
+      null;
+    if (latexId) {
       e.preventDefault();
+      this._lastLatexTap = { id: null, time: 0, sx: 0, sy: 0 };
       this.getActiveTool()?.cancelTapDot?.();
-      this.deps.onOpenLatexNode(latexEl.dataset.id);
+      this.deps.onOpenLatexNode(latexId);
     }
   }
 
