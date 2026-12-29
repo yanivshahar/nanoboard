@@ -185,6 +185,7 @@ const UNARY_ARG_COMMANDS = new Set([
   '\\vec',
   '\\dot',
   '\\tilde',
+  '\\not',
   '\\mathbb',
   '\\mathrm',
   '\\mathbf',
@@ -224,6 +225,8 @@ export function scoreLatexSyntax(rawLatex) {
     } else if (tok === '\\end{matrix}') {
       if (matrixDepth <= 0) penalty -= 4.0;
       else matrixDepth--;
+    } else if (tok === '&') {
+      if (matrixDepth <= 0) penalty -= 5.0; // misplaced `&` outside matrix environment
     } else if (tok === '^' || tok === '_') {
       if (prev === null || prev === '^' || prev === '_') penalty -= 5.0;
       if (next === null || next === '^' || next === '_' || next === '}') penalty -= 4.0;
@@ -243,6 +246,19 @@ export function scoreLatexSyntax(rawLatex) {
   if (braceDepth > 0) penalty -= 0.6 * braceDepth;
   if (matrixDepth > 0) penalty -= 1.0 * matrixDepth;
   return penalty;
+}
+
+/**
+ * Filter recognition alternatives to only candidates whose display and commit strings
+ * pass validation (e.g. real KaTeX parsing), preserving rank order.
+ * @template {{ display: string, commit: string }} T
+ * @param {T[]} alternatives
+ * @param {(latex: string) => boolean} isValid
+ * @returns {T[]}
+ */
+export function filterValidAlternatives(alternatives, isValid) {
+  if (!Array.isArray(alternatives) || alternatives.length === 0) return [];
+  return alternatives.filter((a) => Boolean(a && a.display && a.commit && isValid(a.display) && isValid(a.commit)));
 }
 
 /**

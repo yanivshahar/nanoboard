@@ -1,6 +1,6 @@
-import { renderLatexContent } from '../model/latex.js';
+import { renderLatexContent } from '../model/latex.js?v=12';
 import { resolveColor } from '../model/palette.js';
-import { extractNeighborContext } from './mathAst.js?v=10';
+import { extractNeighborContext } from './mathAst.js?v=12';
 
 const BAR_ICONS = {
   undo: `<svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
@@ -228,14 +228,14 @@ export class MathInkStripUI {
         : 'Undo stroke (Ctrl+Z)';
 
     this._clearBtn.disabled = !hasStrokes;
-    this._editBtn.disabled = !hasLatex;
-    this._placeBtn.disabled = !hasStrokes;
-    this._placeBtn.classList.toggle('is-near-cap', this._nearCap && hasStrokes);
+    this._editBtn.disabled = !hasLatex && !hasStrokes;
+    this._placeBtn.disabled = !hasStrokes || (!hasLatex && !this._recognizing);
+    this._placeBtn.classList.toggle('is-near-cap', this._nearCap && hasStrokes && hasLatex);
   }
 
   _renderLivePreview(katex) {
     const pct = Math.round((this._status.progress || 0) * 100);
-    const key = `live|${Boolean(katex)}|${this._status.state}|${this._status.state === 'loading' ? pct : ''}|${this._status.error}|${this._strokeCount > 0 ? 1 : 0}|${this._displayLatex}`;
+    const key = `live|${Boolean(katex)}|${this._status.state}|${this._status.state === 'loading' ? pct : ''}|${this._status.error}|${this._strokeCount > 0 ? 1 : 0}|${this._recognizing ? 1 : 0}|${this._displayLatex}`;
     if (key === this._lastPreviewKey) return;
     this._lastPreviewKey = key;
 
@@ -244,10 +244,13 @@ export class MathInkStripUI {
     } else if (this._status.state === 'loading') {
       this._previewEl.innerHTML = `<span class="ink-strip-hint">Loading math model… ${pct}%</span>`;
     } else if (!this._displayLatex) {
-      this._previewEl.innerHTML =
-        this._strokeCount > 0
+      if (this._strokeCount > 0) {
+        this._previewEl.innerHTML = this._recognizing
           ? `<span class="ink-strip-hint">Recognizing…</span>`
-          : `<span class="ink-strip-hint">Draw math · Hold box to move · Double-tap to edit</span>`;
+          : `<span class="ink-strip-hint">Couldn’t recognize — keep drawing or clear</span>`;
+      } else {
+        this._previewEl.innerHTML = `<span class="ink-strip-hint">Draw math · Hold box to move · Double-tap to edit</span>`;
+      }
     } else {
       const { html } = renderLatexContent(katex, this._displayLatex, 'math');
       this._previewEl.innerHTML = html;
@@ -259,7 +262,7 @@ export class MathInkStripUI {
     const ac = this._appendContext;
     if (!ac) return;
     const ctx = extractNeighborContext(ac.prefix, '');
-    const key = `append|${Boolean(katex)}|${ctx.prevClipped ? 1 : 0}|${ctx.prevSnippet}|${ac.chunkDisplay}`;
+    const key = `append|${Boolean(katex)}|${ctx.prevClipped ? 1 : 0}|${ctx.prevSnippet}|${this._recognizing ? 1 : 0}|${ac.chunkDisplay}`;
     if (key === this._lastPreviewKey) return;
     this._lastPreviewKey = key;
 
@@ -273,7 +276,8 @@ export class MathInkStripUI {
       const { html } = renderLatexContent(katex, ac.chunkDisplay, 'math');
       parts.push(`<span class="ink-splice-slot">${html}</span>`);
     } else {
-      parts.push(`<span class="ink-splice-slot"><span class="ink-strip-hint">…</span></span>`);
+      const placeholder = this._recognizing || this._strokeCount === 0 ? '…' : '?';
+      parts.push(`<span class="ink-splice-slot"><span class="ink-strip-hint">${placeholder}</span></span>`);
     }
 
     this._previewEl.innerHTML = `<span class="ink-splice-wrap">${parts.join('')}</span>`;
@@ -299,10 +303,11 @@ export class MathInkStripUI {
     this._altsEl.innerHTML = '';
     for (let i = 0; i < topAlts.length; i++) {
       const alt = topAlts[i];
+      const { html, error } = renderLatexContent(katex, alt.chipDisplay || alt.display, 'math');
+      if (katex && error) continue;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `ink-alt-pill${i === this._selectedIdx ? ' is-active' : ''}`;
-      const { html } = renderLatexContent(katex, alt.chipDisplay || alt.display, 'math');
       btn.innerHTML = html;
       btn.addEventListener('click', () => {
         this._selectedIdx = i;
@@ -311,6 +316,9 @@ export class MathInkStripUI {
         this.render();
       });
       this._altsEl.appendChild(btn);
+    }
+    if (this._altsEl.childElementCount <= 1) {
+      this._altsEl.classList.add('hidden');
     }
   }
 

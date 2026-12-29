@@ -1,5 +1,5 @@
-import { MathInkRecognizer } from '../ink/recognizer.js?v=10';
-import { MathInkStripUI } from '../ink/liveStrip.js?v=11';
+import { MathInkRecognizer } from '../ink/recognizer.js?v=12';
+import { MathInkStripUI } from '../ink/liveStrip.js?v=12';
 import {
   computeStrokesBounds,
   computeCommittedPlacement,
@@ -7,7 +7,8 @@ import {
   findContinuationTarget,
   shouldAutoCommitNewStroke,
 } from '../ink/geometry.js?v=11';
-import { joinContinuationLatex } from '../ink/mathAst.js?v=10';
+import { filterValidAlternatives, joinContinuationLatex } from '../ink/mathAst.js?v=12';
+import { isValidKatex } from '../model/latex.js?v=12';
 import { cloneItem } from '../core/state.js';
 import { makeId, round2 } from '../core/id.js';
 
@@ -292,28 +293,34 @@ export function createMathInkTool(deps) {
 
   function applyRecognitionResult(res) {
     needsRecognize = false;
-    const rawAlts = res.alternatives || [];
+    const katex = deps.getKatex();
+    const isOk = (s) => isValidKatex(katex, s);
+    const validChunks = filterValidAlternatives(res.alternatives || [], isOk);
     const append = mode.kind === 'drawing' ? mode.append : null;
 
     if (append) {
-      currentChunkDisplay = res.displayLatex || '';
-      currentDisplayLatex = joinContinuationLatex(append.prefix, res.displayLatex || '');
-      currentCommitLatex = joinContinuationLatex(
-        append.prefix,
-        res.commitLatex || res.displayLatex || ''
-      );
-      currentAlternatives = rawAlts.map((a) => ({
-        raw: a.raw,
-        chipDisplay: a.display,
-        display: joinContinuationLatex(append.prefix, a.display),
-        commit: joinContinuationLatex(append.prefix, a.commit),
-        logProb: a.logProb,
-      }));
+      const joinedAlts = validChunks
+        .map((a) => ({
+          raw: a.raw,
+          chipDisplay: a.display,
+          display: joinContinuationLatex(append.prefix, a.display),
+          commit: joinContinuationLatex(append.prefix, a.commit),
+          logProb: a.logProb,
+        }))
+        .filter((a) => isOk(a.display) && isOk(a.commit));
+
+      const top = joinedAlts[0] || null;
+      currentChunkDisplay = top ? top.chipDisplay : '';
+      currentDisplayLatex = top ? top.display : '';
+      currentCommitLatex = top ? top.commit : '';
+      currentAlternatives = joinedAlts;
     } else {
-      currentChunkDisplay = res.displayLatex || '';
-      currentDisplayLatex = res.displayLatex || '';
-      currentCommitLatex = res.commitLatex || currentDisplayLatex;
-      currentAlternatives = rawAlts.map((a) => ({ ...a, chipDisplay: a.display }));
+      const validAlts = validChunks.map((a) => ({ ...a, chipDisplay: a.display }));
+      const top = validAlts[0] || null;
+      currentChunkDisplay = top ? top.display : '';
+      currentDisplayLatex = top ? top.display : '';
+      currentCommitLatex = top ? top.commit : '';
+      currentAlternatives = validAlts;
     }
     currentSelectedIdx = 0;
 
@@ -353,7 +360,7 @@ export function createMathInkTool(deps) {
     debounceTimer = setTimeout(async () => {
       debounceTimer = null;
       try {
-        const res = await recognizer.recognize(snapshot, 5);
+        const res = await recognizer.recognize(snapshot, 8);
         if (res.stale || sessionStrokes.length === 0) return;
         applyRecognitionResult(res);
       } catch (err) {
@@ -370,7 +377,7 @@ export function createMathInkTool(deps) {
     const content = (currentCommitLatex || currentDisplayLatex).trim();
     const rawStrokes = sessionStrokes.map((s) => s.rawPoints.map(([x, y]) => [x, y]));
     const inkBounds = computeStrokesBounds(rawStrokes);
-    if (!content || !inkBounds) return null;
+    if (!content || !inkBounds || !isValidKatex(deps.getKatex(), content)) return null;
 
     const append = mode.kind === 'drawing' ? mode.append : null;
     const targetId = append ? append.targetId : null;
@@ -429,7 +436,7 @@ export function createMathInkTool(deps) {
       }
       const snapshot = sessionStrokes.map((s) => s.rawPoints.slice());
       try {
-        const res = await recognizer.recognize(snapshot, 5);
+        const res = await recognizer.recognize(snapshot, 8);
         if (!res.stale && sessionStrokes.length > 0) {
           applyRecognitionResult(res);
         }
@@ -437,7 +444,11 @@ export function createMathInkTool(deps) {
         // Fall through to best available recognition
       }
     }
-    return Boolean(persistCurrentSession({ keepActiveStroke: false, showQuickFix: true }));
+    const committed = Boolean(persistCurrentSession({ keepActiveStroke: false, showQuickFix: true }));
+    if (!committed && sessionStrokes.length > 0) {
+      deps.onToast("Couldn't recognize valid math — keep drawing or clear");
+    }
+    return committed;
   }
 
   function swapLastCommitAlternative(alt, idx) {

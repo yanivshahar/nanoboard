@@ -18,6 +18,30 @@ export function escapeHtml(str) {
 }
 
 /**
+ * Check whether a math LaTeX string parses cleanly in KaTeX without error.
+ * Returns `true` while KaTeX is still loading so offline/slow connections stay usable.
+ * @param {{ renderToString: Function } | null} katex
+ * @param {string} content
+ * @returns {boolean}
+ */
+export function isValidKatex(katex, content) {
+  const source = String(content ?? '').trim();
+  if (!source) return false;
+  if (!katex || typeof katex.renderToString !== 'function') return true;
+  try {
+    katex.renderToString(source, {
+      displayMode: true,
+      throwOnError: true,
+      strict: false,
+      trust: false,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Render LaTeX content in either pure 'math' mode or 'mixed' text + $...$ / $$...$$ mode.
  * @param {{ renderToString: Function } | null} katex
  * @param {string} content

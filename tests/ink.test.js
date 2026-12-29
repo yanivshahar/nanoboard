@@ -9,6 +9,7 @@ import { ctcGreedyDecode, ctcPrefixBeamSearch, decodeTokenIds } from '../src/ink
 import {
   sanitizeLiveLatex,
   scoreLatexSyntax,
+  filterValidAlternatives,
   joinContinuationLatex,
   joinSpliceLatex,
   tokenizeLatexTopLevel,
@@ -187,7 +188,30 @@ test('scoreLatexSyntax demotes broken unary/script beams below valid math', () =
   assert.equal(scoreLatexSyntax('X_{1}'), 0);
   assert.ok(scoreLatexSyntax('\\overline_{1}') < -5);
   assert.ok(scoreLatexSyntax('\\overline{_{1}') < -4);
+  assert.ok(scoreLatexSyntax('x\\otimes\\mathbb') < -5);
+  assert.ok(scoreLatexSyntax('x\\not') < -5);
+  assert.ok(scoreLatexSyntax('a & b') < -4);
+  assert.equal(scoreLatexSyntax('\\begin{matrix}a & b\\end{matrix}'), 0);
   assert.ok(scoreLatexSyntax('X_{1}') > scoreLatexSyntax('\\overline_{1}'));
+
+  // Valid-only candidate filtering drops unparseable beams and promotes valid runner-ups (or returns empty)
+  const isOk = (s) => !/\\mathbb$|\\not$/.test(s);
+  const promoted = filterValidAlternatives(
+    [
+      { display: 'x\\otimes\\mathbb', commit: 'x\\otimes\\mathbb' },
+      { display: 'x\\otimes H', commit: 'x\\otimes H' },
+    ],
+    isOk
+  );
+  assert.deepEqual(promoted, [{ display: 'x\\otimes H', commit: 'x\\otimes H' }]);
+  const allBad = filterValidAlternatives(
+    [
+      { display: 'x\\otimes\\mathbb', commit: 'x\\otimes\\mathbb' },
+      { display: 'x\\notin\\mathbb', commit: 'x\\notin\\mathbb' },
+    ],
+    isOk
+  );
+  assert.deepEqual(allBad, []);
 });
 
 test('shouldAutoCommitNewStroke triggers on new line below but keeps integral limits/denominators', () => {

@@ -6,8 +6,8 @@
 import { strokesToFeatures } from './features.js';
 import { parseNbinBundle, runInference } from './runtime.js';
 import { ctcPrefixBeamSearch, decodeTokenIds } from './decoder.js';
-import { sanitizeLiveLatex, scoreLatexSyntax } from './mathAst.js?v=10';
-import { orderStrokesSpatially } from './geometry.js?v=10';
+import { sanitizeLiveLatex, scoreLatexSyntax } from './mathAst.js?v=12';
+import { orderStrokesSpatially } from './geometry.js?v=11';
 
 /** @type {ReturnType<typeof parseNbinBundle> | null} */
 let model = null;
@@ -139,7 +139,7 @@ self.addEventListener('message', async (ev) => {
       const { data: feats, length } = strokesToFeatures(orderedStrokes, m.features);
       const maxPoints = m.features?.max_points || 512;
       const { logits, tOut, vocabSize } = runInference(m, feats, length);
-      const beamWidth = Math.max(1, Math.min(8, msg.beamWidth || 5));
+      const beamWidth = Math.max(1, Math.min(10, msg.beamWidth || 8));
       const beams = ctcPrefixBeamSearch(logits, tOut, vocabSize, beamWidth, m.blankId);
 
       // Re-rank beams with structural LaTeX syntax scoring so valid math (`X_{1}`)
@@ -160,7 +160,7 @@ self.addEventListener('message', async (ev) => {
         if (!display || seen.has(display)) continue;
         seen.add(display);
         alternatives.push({ raw: item.raw, display, commit: cleanCommit || display, logProb: item.logProb });
-        if (alternatives.length >= 4) break;
+        if (alternatives.length >= 6) break;
       }
 
       const top = alternatives[0] || { raw: '', display: '', commit: '' };
