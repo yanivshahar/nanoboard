@@ -5,7 +5,7 @@ import {
   getAllPageRects,
   getPageSpec,
   isNotebookLayout,
-} from '../model/notebook.js';
+} from '../model/notebook.js?v=15';
 import { normalizeTheme, resolveColor, resolveStrokeWidth, resolveSurface } from '../model/palette.js?v=14';
 
 /**
@@ -79,8 +79,8 @@ export function getLatexWorldBounds(item, getLatexBounds) {
  */
 export function buildExportPages(items, config, opts = {}) {
   if (isNotebookLayout(config.layout)) {
-    const spec = getPageSpec(config.layout);
-    const rects = getAllPageRects(config.layout, config.pageCount);
+    const spec = getPageSpec(config.layout, config.orientation);
+    const rects = getAllPageRects(config.layout, config.pageCount, config.orientation);
     return rects.map((r) => ({
       index: r.index,
       worldX: r.x,

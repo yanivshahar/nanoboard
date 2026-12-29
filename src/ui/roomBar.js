@@ -1,4 +1,4 @@
-import { isNotebookLayout } from '../model/notebook.js';
+import { isNotebookLayout } from '../model/notebook.js?v=15';
 import { showToast } from './toast.js';
 
 const ICONS = {
@@ -64,6 +64,7 @@ export class RoomBarUI {
    *   onSelectTheme: (theme: import('../model/types.js').ThemeMode) => void,
    *   onSelectPattern: (pattern: import('../model/types.js').PaperPattern) => void,
    *   onSelectLayout: (layout: import('../model/types.js').BoardLayout) => void,
+   *   onSelectOrientation: (orientation: import('../model/types.js').PageOrientation) => void,
    *   onFitView: () => void,
    *   onSwitchRoom: (roomId: string) => void,
    *   onExportPdf: () => void,
@@ -336,7 +337,7 @@ export class RoomBarUI {
       head.innerHTML = `<span>${title}</span>${shortcut ? `<span class="kbd-hint">${shortcut}</span>` : ''}`;
 
       const seg = document.createElement('div');
-      seg.className = 'seg-control';
+      seg.className = `seg-control${options.length === 2 ? ' seg-2' : ''}`;
       seg.setAttribute('role', 'group');
       seg.setAttribute('aria-label', title);
 
@@ -401,9 +402,23 @@ export class RoomBarUI {
     );
 
     if (isNotebookLayout(cfg.layout)) {
+      this._paperEl.appendChild(
+        buildGroup(
+          'Orientation',
+          '',
+          [
+            { value: 'portrait', label: 'Portrait' },
+            { value: 'landscape', label: 'Landscape' },
+          ],
+          cfg.orientation || 'portrait',
+          (val) => this.deps.onSelectOrientation(val)
+        )
+      );
+
       const footer = document.createElement('div');
       footer.className = 'paper-footer';
-      const label = `${cfg.pageCount} ${cfg.pageCount === 1 ? 'page' : 'pages'} · ${cfg.layout.toUpperCase()} Portrait`;
+      const orientLabel = cfg.orientation === 'landscape' ? 'Landscape' : 'Portrait';
+      const label = `${cfg.pageCount} ${cfg.pageCount === 1 ? 'page' : 'pages'} · ${cfg.layout.toUpperCase()} ${orientLabel}`;
       const info = document.createElement('span');
       info.textContent = label;
 

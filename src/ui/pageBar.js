@@ -3,7 +3,7 @@ import {
   getNearestPageIndex,
   getPageRect,
   isNotebookLayout,
-} from '../model/notebook.js';
+} from '../model/notebook.js?v=15';
 
 const ICONS = {
   prev: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>`,
@@ -221,7 +221,7 @@ export class PageBarUI {
 
     const vp = this.deps.viewport;
     const centerWorld = vp.screenToWorld(vp.stageWidth * 0.5, vp.stageHeight * 0.45);
-    this._currentPageIndex = getNearestPageIndex(cfg.layout, cfg.pageCount, centerWorld.y);
+    this._currentPageIndex = getNearestPageIndex(cfg.layout, cfg.pageCount, centerWorld.y, cfg.orientation);
 
     const indicatorKey = `${this._currentPageIndex}/${cfg.pageCount}`;
     if (this._lastIndicatorKey !== indicatorKey) {
@@ -238,7 +238,7 @@ export class PageBarUI {
     }
 
     // Position screen-projected "+ Add page" ghost pill below the last page
-    const lastRect = getPageRect(cfg.layout, cfg.pageCount - 1);
+    const lastRect = getPageRect(cfg.layout, cfg.pageCount - 1, cfg.orientation);
     if (!lastRect || cfg.pageCount >= MAX_PAGES) {
       this._canvasAddBtn.classList.add('hidden');
       return;

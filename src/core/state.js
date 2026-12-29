@@ -1,4 +1,4 @@
-import { createDefaultBoardConfig, sanitizeBoardConfig } from '../model/notebook.js';
+import { createDefaultBoardConfig, sanitizeBoardConfig } from '../model/notebook.js?v=15';
 
 /**
  * Deep-clone a plain JSON board item.

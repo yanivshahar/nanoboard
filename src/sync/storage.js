@@ -3,7 +3,7 @@ import {
   isValidBoardConfig,
   normalizePattern,
   sanitizeBoardConfig,
-} from '../model/notebook.js';
+} from '../model/notebook.js?v=15';
 
 const ROOM_PREFIX = 'nanoboard:v1:room:';
 const THEME_KEY = 'nanoboard:v1:theme';
@@ -122,6 +122,7 @@ export function exportBoardJson(roomId, state) {
     exportedAt: new Date().toISOString(),
     config: {
       layout: cfg.layout,
+      orientation: cfg.orientation,
       pageCount: cfg.pageCount,
       pattern: cfg.pattern,
     },
@@ -159,6 +160,7 @@ export async function importBoardJson(file) {
     const clean = sanitizeBoardConfig(parsed.config);
     config = {
       layout: clean.layout,
+      orientation: clean.orientation,
       pageCount: clean.pageCount,
       pattern: clean.pattern,
     };

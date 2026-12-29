@@ -1,4 +1,4 @@
-import { cloneItem } from './state.js?v=14';
+import { cloneItem } from './state.js?v=15';
 import { makeId, round2 } from './id.js';
 import { getStrokeBounds, translateStroke } from '../model/geometry.js';
 import {
@@ -8,8 +8,9 @@ import {
   getPageRect,
   isNotebookLayout,
   normalizeLayout,
+  normalizeOrientation,
   normalizePattern,
-} from '../model/notebook.js';
+} from '../model/notebook.js?v=15';
 
 /**
  * Reusable, testable board item & notebook document mutations
@@ -172,6 +173,17 @@ export function createBoardActions(deps) {
     },
 
     /**
+     * Switch notebook page orientation ('portrait' | 'landscape') non-destructively.
+     * @param {import('../model/types.js').PageOrientation} orientation
+     */
+    setOrientation(orientation) {
+      const normalized = normalizeOrientation(orientation);
+      const cur = deps.state.getConfig();
+      if (cur.orientation === normalized && deps.state.hasExplicitConfig()) return cur;
+      return deps.state.updateConfigLocal({ orientation: normalized }, deps.getClientId());
+    },
+
+    /**
      * Set room paper pattern ('blank' | 'dotted' | 'lines').
      * @param {import('../model/types.js').PaperPattern} pattern
      */
@@ -207,7 +219,7 @@ export function createBoardActions(deps) {
       for (const item of deps.state.getAllActive()) {
         const b = getItemBounds(item);
         if (!b) continue;
-        const pages = getItemPageIndices(cur.layout, cur.pageCount, b);
+        const pages = getItemPageIndices(cur.layout, cur.pageCount, b, cur.orientation);
         if (pages.length === 1 && pages[0] === lastIdx) count++;
       }
       return count;
@@ -228,7 +240,7 @@ export function createBoardActions(deps) {
         for (const item of deps.state.getAllActive()) {
           const b = getItemBounds(item);
           if (!b) continue;
-          const pages = getItemPageIndices(cur.layout, cur.pageCount, b);
+          const pages = getItemPageIndices(cur.layout, cur.pageCount, b, cur.orientation);
           if (pages.length === 1 && pages[0] === lastIdx) {
             toDelete.push(item);
           }
@@ -256,7 +268,7 @@ export function createBoardActions(deps) {
       const cur = deps.state.getConfig();
       if (!isNotebookLayout(cur.layout)) return;
       const clamped = Math.max(0, Math.min(cur.pageCount - 1, pageIndex));
-      const rect = getPageRect(cur.layout, clamped);
+      const rect = getPageRect(cur.layout, clamped, cur.orientation);
       if (rect) {
         deps.viewport.fitRect(rect, opts);
       }

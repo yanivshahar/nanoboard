@@ -281,6 +281,10 @@ textarea:focus-visible {
   border-radius: var(--radius-sm);
 }
 
+.seg-control.seg-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 .seg-btn {
   display: inline-flex;
   align-items: center;

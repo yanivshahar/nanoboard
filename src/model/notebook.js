@@ -1,6 +1,6 @@
 /**
  * Pure, DOM-free geometry and configuration helpers for paper patterns and
- * multi-page A4 / A5 notebook mode.
+ * multi-page A4 / A5 notebook mode (portrait and landscape).
  */
 
 export const CSS_DPI = 96;
@@ -16,6 +16,9 @@ export const INFINITE_LINE_SPACING_PX = 30;
 
 /** @type {import('./types.js').BoardLayout[]} */
 export const BOARD_LAYOUTS = ['infinite', 'a4', 'a5'];
+
+/** @type {import('./types.js').PageOrientation[]} */
+export const PAGE_ORIENTATIONS = ['portrait', 'landscape'];
 
 /** @type {import('./types.js').PaperPattern[]} */
 export const PAPER_PATTERNS = ['blank', 'dotted', 'lines'];
@@ -56,6 +59,32 @@ export const PAGE_SPECS = {
   },
 };
 
+/** @type {Record<'a4' | 'a5', import('./types.js').PageSpec>} */
+const LANDSCAPE_SPECS = {
+  a4: {
+    ...PAGE_SPECS.a4,
+    widthMm: PAGE_SPECS.a4.heightMm,
+    heightMm: PAGE_SPECS.a4.widthMm,
+    widthPx: PAGE_SPECS.a4.heightPx,
+    heightPx: PAGE_SPECS.a4.widthPx,
+    topMarginPx: 56,
+    bottomMarginPx: 28,
+    marginRulePx: 82,
+    pxPerMm: PAGE_SPECS.a4.heightPx / PAGE_SPECS.a4.heightMm,
+  },
+  a5: {
+    ...PAGE_SPECS.a5,
+    widthMm: PAGE_SPECS.a5.heightMm,
+    heightMm: PAGE_SPECS.a5.widthMm,
+    widthPx: PAGE_SPECS.a5.heightPx,
+    heightPx: PAGE_SPECS.a5.widthPx,
+    topMarginPx: 44,
+    bottomMarginPx: 24,
+    marginRulePx: 60,
+    pxPerMm: PAGE_SPECS.a5.heightPx / PAGE_SPECS.a5.heightMm,
+  },
+};
+
 /**
  * @param {any} layout
  * @returns {layout is 'a4' | 'a5'}
@@ -71,6 +100,14 @@ export function isNotebookLayout(layout) {
 export function normalizeLayout(value) {
   if (value === 'a4' || value === 'a5' || value === 'infinite') return value;
   return 'infinite';
+}
+
+/**
+ * @param {any} value
+ * @returns {import('./types.js').PageOrientation}
+ */
+export function normalizeOrientation(value) {
+  return value === 'landscape' ? 'landscape' : 'portrait';
 }
 
 /**
@@ -113,11 +150,13 @@ export function normalizePageCount(value) {
 export function createDefaultBoardConfig(overrides = {}) {
   return {
     layout: normalizeLayout(overrides.layout),
+    orientation: normalizeOrientation(overrides.orientation),
     pageCount: normalizePageCount(overrides.pageCount ?? 1),
     pattern: normalizePattern(overrides.pattern),
-    updatedAt: typeof overrides.updatedAt === 'number' && Number.isFinite(overrides.updatedAt) && overrides.updatedAt >= 0
-      ? overrides.updatedAt
-      : 0,
+    updatedAt:
+      typeof overrides.updatedAt === 'number' && Number.isFinite(overrides.updatedAt) && overrides.updatedAt >= 0
+        ? overrides.updatedAt
+        : 0,
     updatedBy: typeof overrides.updatedBy === 'string' ? overrides.updatedBy : '',
   };
 }
@@ -130,6 +169,9 @@ export function createDefaultBoardConfig(overrides = {}) {
 export function isValidBoardConfig(obj) {
   if (!obj || typeof obj !== 'object') return false;
   if (obj.layout !== undefined && obj.layout !== 'infinite' && obj.layout !== 'a4' && obj.layout !== 'a5') {
+    return false;
+  }
+  if (obj.orientation !== undefined && obj.orientation !== 'portrait' && obj.orientation !== 'landscape') {
     return false;
   }
   if (obj.pattern !== undefined && obj.pattern !== 'blank' && obj.pattern !== 'dotted' && obj.pattern !== 'lines') {
@@ -150,6 +192,7 @@ export function sanitizeBoardConfig(obj) {
   if (!obj || typeof obj !== 'object') return createDefaultBoardConfig();
   return createDefaultBoardConfig({
     layout: obj.layout,
+    orientation: obj.orientation,
     pageCount: obj.pageCount,
     pattern: obj.pattern,
     updatedAt: obj.updatedAt,
@@ -159,10 +202,12 @@ export function sanitizeBoardConfig(obj) {
 
 /**
  * @param {import('./types.js').BoardLayout} layout
+ * @param {import('./types.js').PageOrientation} [orientation='portrait']
  * @returns {import('./types.js').PageSpec | null}
  */
-export function getPageSpec(layout) {
-  return isNotebookLayout(layout) ? PAGE_SPECS[layout] : null;
+export function getPageSpec(layout, orientation = 'portrait') {
+  if (!isNotebookLayout(layout)) return null;
+  return normalizeOrientation(orientation) === 'landscape' ? LANDSCAPE_SPECS[layout] : PAGE_SPECS[layout];
 }
 
 /**
@@ -170,10 +215,11 @@ export function getPageSpec(layout) {
  * Pages are centered horizontally around x = 0 and stacked vertically starting at y = 0.
  * @param {import('./types.js').BoardLayout} layout
  * @param {number} pageIndex
+ * @param {import('./types.js').PageOrientation} [orientation='portrait']
  * @returns {import('./types.js').PageRect | null}
  */
-export function getPageRect(layout, pageIndex) {
-  const spec = getPageSpec(layout);
+export function getPageRect(layout, pageIndex, orientation = 'portrait') {
+  const spec = getPageSpec(layout, orientation);
   if (!spec || !Number.isFinite(pageIndex) || pageIndex < 0) return null;
   const idx = Math.floor(pageIndex);
   const x = -spec.widthPx / 2;
@@ -193,15 +239,16 @@ export function getPageRect(layout, pageIndex) {
  * Return all page rectangles for a notebook layout.
  * @param {import('./types.js').BoardLayout} layout
  * @param {number} pageCount
+ * @param {import('./types.js').PageOrientation} [orientation='portrait']
  * @returns {import('./types.js').PageRect[]}
  */
-export function getAllPageRects(layout, pageCount) {
-  const spec = getPageSpec(layout);
+export function getAllPageRects(layout, pageCount, orientation = 'portrait') {
+  const spec = getPageSpec(layout, orientation);
   if (!spec) return [];
   const count = normalizePageCount(pageCount);
   const rects = [];
   for (let i = 0; i < count; i++) {
-    rects.push(getPageRect(layout, i));
+    rects.push(getPageRect(layout, i, orientation));
   }
   return rects;
 }
@@ -210,10 +257,11 @@ export function getAllPageRects(layout, pageCount) {
  * Return the combined bounding rectangle of all pages in a notebook.
  * @param {import('./types.js').BoardLayout} layout
  * @param {number} pageCount
+ * @param {import('./types.js').PageOrientation} [orientation='portrait']
  * @returns {{ minX: number, minY: number, maxX: number, maxY: number, width: number, height: number } | null}
  */
-export function getNotebookBounds(layout, pageCount) {
-  const spec = getPageSpec(layout);
+export function getNotebookBounds(layout, pageCount, orientation = 'portrait') {
+  const spec = getPageSpec(layout, orientation);
   if (!spec) return null;
   const count = normalizePageCount(pageCount);
   const minX = -spec.widthPx / 2;
@@ -235,10 +283,11 @@ export function getNotebookBounds(layout, pageCount) {
  * @param {import('./types.js').BoardLayout} layout
  * @param {number} pageCount
  * @param {{ minX: number, minY: number, maxX: number, maxY: number }} viewRect
+ * @param {import('./types.js').PageOrientation} [orientation='portrait']
  * @returns {number[]}
  */
-export function getVisiblePageIndices(layout, pageCount, viewRect) {
-  const spec = getPageSpec(layout);
+export function getVisiblePageIndices(layout, pageCount, viewRect, orientation = 'portrait') {
+  const spec = getPageSpec(layout, orientation);
   if (!spec || !viewRect) return [];
   const halfW = spec.widthPx / 2;
   if (viewRect.maxX < -halfW || viewRect.minX > halfW) return [];
@@ -266,10 +315,11 @@ export function getVisiblePageIndices(layout, pageCount, viewRect) {
  * @param {number} pageCount
  * @param {number} wx
  * @param {number} wy
+ * @param {import('./types.js').PageOrientation} [orientation='portrait']
  * @returns {number}
  */
-export function getPageIndexAtPoint(layout, pageCount, wx, wy) {
-  const spec = getPageSpec(layout);
+export function getPageIndexAtPoint(layout, pageCount, wx, wy, orientation = 'portrait') {
+  const spec = getPageSpec(layout, orientation);
   if (!spec) return -1;
   const halfW = spec.widthPx / 2;
   if (wx < -halfW || wx > halfW || wy < 0) return -1;
@@ -286,10 +336,11 @@ export function getPageIndexAtPoint(layout, pageCount, wx, wy) {
  * @param {import('./types.js').BoardLayout} layout
  * @param {number} pageCount
  * @param {number} wy
+ * @param {import('./types.js').PageOrientation} [orientation='portrait']
  * @returns {number}
  */
-export function getNearestPageIndex(layout, pageCount, wy) {
-  const spec = getPageSpec(layout);
+export function getNearestPageIndex(layout, pageCount, wy, orientation = 'portrait') {
+  const spec = getPageSpec(layout, orientation);
   if (!spec) return 0;
   const count = normalizePageCount(pageCount);
   const stride = spec.heightPx + spec.gapPx;
@@ -302,11 +353,12 @@ export function getNearestPageIndex(layout, pageCount, wy) {
  * @param {import('./types.js').BoardLayout} layout
  * @param {number} pageCount
  * @param {{ minX: number, minY: number, maxX: number, maxY: number }} bounds
+ * @param {import('./types.js').PageOrientation} [orientation='portrait']
  * @returns {number[]}
  */
-export function getItemPageIndices(layout, pageCount, bounds) {
+export function getItemPageIndices(layout, pageCount, bounds, orientation = 'portrait') {
   if (!bounds) return [];
-  return getVisiblePageIndices(layout, pageCount, bounds);
+  return getVisiblePageIndices(layout, pageCount, bounds, orientation);
 }
 
 /**
@@ -315,11 +367,12 @@ export function getItemPageIndices(layout, pageCount, bounds) {
  * @param {number} pageIndex
  * @param {number} wx
  * @param {number} wy
+ * @param {import('./types.js').PageOrientation} [orientation='portrait']
  * @returns {{ xMm: number, yMm: number } | null}
  */
-export function worldToPageMm(layout, pageIndex, wx, wy) {
-  const spec = getPageSpec(layout);
-  const rect = getPageRect(layout, pageIndex);
+export function worldToPageMm(layout, pageIndex, wx, wy, orientation = 'portrait') {
+  const spec = getPageSpec(layout, orientation);
+  const rect = getPageRect(layout, pageIndex, orientation);
   if (!spec || !rect) return null;
   return {
     xMm: ((wx - rect.x) / rect.width) * spec.widthMm,
@@ -333,11 +386,12 @@ export function worldToPageMm(layout, pageIndex, wx, wy) {
  * @param {number} pageIndex
  * @param {number} xMm
  * @param {number} yMm
+ * @param {import('./types.js').PageOrientation} [orientation='portrait']
  * @returns {{ wx: number, wy: number } | null}
  */
-export function pageMmToWorld(layout, pageIndex, xMm, yMm) {
-  const spec = getPageSpec(layout);
-  const rect = getPageRect(layout, pageIndex);
+export function pageMmToWorld(layout, pageIndex, xMm, yMm, orientation = 'portrait') {
+  const spec = getPageSpec(layout, orientation);
+  const rect = getPageRect(layout, pageIndex, orientation);
   if (!spec || !rect) return null;
   return {
     wx: rect.x + (xMm / spec.widthMm) * rect.width,

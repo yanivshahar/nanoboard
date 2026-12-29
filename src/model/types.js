@@ -8,6 +8,7 @@
 /** @typedef {'whiteboard' | 'yellow' | 'blackboard'} ThemeMode */
 /** @typedef {'blank' | 'dotted' | 'lines'} PaperPattern */
 /** @typedef {'infinite' | 'a4' | 'a5'} BoardLayout */
+/** @typedef {'portrait' | 'landscape'} PageOrientation */
 /** @typedef {'math' | 'mixed'} LatexMode */
 
 /**
@@ -15,6 +16,7 @@
  * `updatedAt === 0` denotes an unconfigured room default (always yields to any configured peer).
  * @typedef {Object} BoardConfig
  * @property {BoardLayout} layout
+ * @property {PageOrientation} orientation
  * @property {number} pageCount
  * @property {PaperPattern} pattern
  * @property {number} updatedAt

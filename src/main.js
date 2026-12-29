@@ -1,8 +1,8 @@
 import { createEventBus } from './core/eventBus.js';
 import { Viewport } from './core/viewport.js?v=14';
-import { BoardState } from './core/state.js?v=14';
-import { HistoryManager } from './core/history.js?v=14';
-import { createBoardActions } from './core/actions.js?v=14';
+import { BoardState } from './core/state.js?v=15';
+import { HistoryManager } from './core/history.js?v=15';
+import { createBoardActions } from './core/actions.js?v=15';
 import {
   THEME_LABELS,
   nextTheme,
@@ -13,15 +13,15 @@ import {
   MAX_PAGES,
   isNotebookLayout,
   nextPattern,
-} from './model/notebook.js';
-import { CanvasRenderer } from './renderer/canvasRenderer.js?v=14';
+} from './model/notebook.js?v=15';
+import { CanvasRenderer } from './renderer/canvasRenderer.js?v=15';
 import { LatexOverlay } from './renderer/latexOverlay.js?v=14';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
 import { ToolRegistry } from './tools/toolRegistry.js?v=14';
 import { createPenTool } from './tools/penTool.js';
-import { createEraserTool } from './tools/eraserTool.js?v=14';
+import { createEraserTool } from './tools/eraserTool.js?v=15';
 import { createLatexTool } from './tools/latexTool.js';
-import { createSelectTool } from './tools/selectTool.js?v=14';
+import { createSelectTool } from './tools/selectTool.js?v=15';
 import { createPanTool } from './tools/panTool.js';
 import { MqttRelayTransport } from './sync/mqttRelayTransport.js';
 import { BroadcastTransport } from './sync/broadcastTransport.js';
@@ -36,12 +36,12 @@ import {
   saveRoomSnapshot,
   exportBoardJson,
   importBoardJson,
-} from './sync/storage.js?v=14';
-import { exportBoardLatex } from './export/latexExport.js';
-import { exportBoardPdf } from './export/pdfExport.js';
+} from './sync/storage.js?v=15';
+import { exportBoardLatex } from './export/latexExport.js?v=15';
+import { exportBoardPdf } from './export/pdfExport.js?v=15';
 import { ToolbarUI } from './ui/toolbar.js?v=14';
-import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=14';
-import { PageBarUI } from './ui/pageBar.js';
+import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=15';
+import { PageBarUI } from './ui/pageBar.js?v=15';
 import { LatexEditorUI } from './ui/latexEditor.js?v=14';
 import { showToast } from './ui/toast.js';
 
@@ -169,6 +169,15 @@ async function bootstrap() {
       } else {
         showToast('Infinite Canvas mode');
       }
+    }
+  }
+
+  function selectOrientation(orientation) {
+    const prevCfg = state.getConfig();
+    actions.setOrientation(orientation);
+    if (prevCfg.orientation !== orientation && isNotebookLayout(prevCfg.layout)) {
+      actions.focusPage(pageBar ? pageBar.getCurrentPageIndex() : 0);
+      showToast(`${prevCfg.layout.toUpperCase()} ${orientation === 'landscape' ? 'Landscape' : 'Portrait'}`);
     }
   }
 
@@ -421,6 +430,7 @@ async function bootstrap() {
     onSelectTheme: (next) => applyTheme(next),
     onSelectPattern: (pattern) => selectPattern(pattern),
     onSelectLayout: (layout) => selectLayout(layout),
+    onSelectOrientation: (orientation) => selectOrientation(orientation),
     onFitView: resetOrFitView,
     onSwitchRoom: (roomId) => {
       enterRoom(roomId, true);

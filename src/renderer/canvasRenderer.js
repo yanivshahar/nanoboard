@@ -7,7 +7,7 @@ import {
   getPageSpec,
   getVisiblePageIndices,
   isNotebookLayout,
-} from '../model/notebook.js';
+} from '../model/notebook.js?v=15';
 
 /**
  * High-DPI 2D canvas renderer optimized for older phones & desktop:
@@ -232,18 +232,18 @@ export class CanvasRenderer {
    * crisp hairlines, and physical world-locked paper patterns.
    */
   _drawNotebookSheets(ctx, vp, theme, surface, config, viewRect) {
-    const spec = getPageSpec(config.layout);
+    const spec = getPageSpec(config.layout, config.orientation);
     if (!spec) return;
 
     // Desk backdrop
     ctx.fillStyle = surface.deskBg;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    const visibleIndices = getVisiblePageIndices(config.layout, config.pageCount, viewRect);
+    const visibleIndices = getVisiblePageIndices(config.layout, config.pageCount, viewRect, config.orientation);
     if (visibleIndices.length === 0) return;
 
     for (const idx of visibleIndices) {
-      const page = getPageRect(config.layout, idx);
+      const page = getPageRect(config.layout, idx, config.orientation);
       if (!page) continue;
 
       const sx = page.x * vp.scale + vp.x;

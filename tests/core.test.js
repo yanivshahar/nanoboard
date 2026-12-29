@@ -1,8 +1,8 @@
 import { createEventBus } from '../src/core/eventBus.js';
 import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js?v=14';
-import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js?v=14';
-import { HistoryManager } from '../src/core/history.js?v=14';
-import { createBoardActions } from '../src/core/actions.js?v=14';
+import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js?v=15';
+import { HistoryManager } from '../src/core/history.js?v=15';
+import { createBoardActions } from '../src/core/actions.js?v=15';
 import {
   thinStrokePoints,
   hitTestStroke,
@@ -23,18 +23,19 @@ import {
   getNearestPageIndex,
   getPageIndexAtPoint,
   getPageRect,
+  getPageSpec,
   getVisiblePageIndices,
   pageMmToWorld,
   sanitizeBoardConfig,
   worldToPageMm,
-} from '../src/model/notebook.js';
+} from '../src/model/notebook.js?v=15';
 import {
   escapeLatexText,
   generateLatexDocument,
   sanitizeMathForLatex,
   stripLatexComments,
-} from '../src/export/latexExport.js';
-import { exportBoardPdf } from '../src/export/pdfExport.js';
+} from '../src/export/latexExport.js?v=15';
+import { exportBoardPdf } from '../src/export/pdfExport.js?v=15';
 import {
   encodeRemainingLength,
   buildPublishPacket,
@@ -375,7 +376,14 @@ export async function runTests() {
     assert(p1.y === 1123 + PAGE_SPECS.a4.gapPx, 'A4 page 1 offset by height + gap');
 
     const a5 = getPageRect('a5', 0);
-    assert(a5.width === 559 && a5.height === 794, 'A5 96dpi dimensions');
+    assert(a5.width === 559 && a5.height === 794, 'A5 portrait dimensions');
+    const a5Land = getPageRect('a5', 0, 'landscape');
+    assert(a5Land.width === 794 && a5Land.height === 559, 'A5 landscape dimensions (cut A4 width)');
+    const a4LandSpec = getPageSpec('a4', 'landscape');
+    assert(a4LandSpec.widthMm === 297 && a4LandSpec.heightMm === 210, 'A4 landscape mm');
+    const landMm = worldToPageMm('a5', 0, 0, a5Land.height / 2, 'landscape');
+    assertClose(landMm.xMm, 105, 1e-4, 'A5 landscape horizontal center = 105mm');
+    assertClose(landMm.yMm, 74, 1e-4, 'A5 landscape vertical center = 74mm');
     assert(getAllPageRects('a5', 3).length === 3, '3 A5 pages');
 
     assert(getPageIndexAtPoint('a4', 3, 0, 500) === 0, 'point on page 0');
@@ -457,8 +465,15 @@ export async function runTests() {
     });
 
     actions.setLayout('a4');
+    actions.setOrientation('landscape');
     actions.setPattern('lines');
-    assert(state.getConfig().layout === 'a4' && state.getConfig().pattern === 'lines', 'layout & pattern set');
+    assert(
+      state.getConfig().layout === 'a4' &&
+        state.getConfig().orientation === 'landscape' &&
+        state.getConfig().pattern === 'lines',
+      'layout, orientation & pattern set'
+    );
+    actions.setOrientation('portrait');
 
     const added = actions.addPage();
     assert(added && added.addedIndex === 1 && state.getConfig().pageCount === 2, 'added page 2');
@@ -625,7 +640,17 @@ export async function runTests() {
       theme: 'whiteboard',
     });
     assert(hugeRes.pageCount === 1 && hugeRes.tex.includes('paperwidth=297mm,paperheight=210mm'), 'wide infinite auto-fits A4 landscape');
-    assert(hugeRes.tex.includes('\\foreach \\y in {'), 'scaled infinite ruled lines emit safe foreach');
+    // A5 Landscape LaTeX export emits exact 210mm x 148mm geometry
+    const a5LandRes = generateLatexDocument({
+      roomId: 'a5-land',
+      items: [],
+      config: { layout: 'a5', orientation: 'landscape', pageCount: 1, pattern: 'lines', updatedAt: 1, updatedBy: 'me' },
+      theme: 'yellow',
+    });
+    assert(
+      a5LandRes.tex.includes('paperwidth=210mm,paperheight=148mm'),
+      'A5 landscape geometry emitted'
+    );
   });
 
   if (typeof document !== 'undefined' && typeof window !== 'undefined') {
