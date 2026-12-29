@@ -263,17 +263,133 @@ export function findContinuationTarget(startPt, candidates, viewportScale = 1) {
 }
 
 /**
- * Map a horizontal tap coordinate on a committed `.latex-node` to the nearest top-level token index.
+ * Map a horizontal tap coordinate on a committed `.latex-node` to the closest semantic chunk,
+ * weighted by each chunk's source character span so wide vs narrow terms map accurately.
  * @param {number} tapWx
  * @param {{ minX: number, maxX: number }} bounds
- * @param {number} tokenCount
+ * @param {Array<{ text: string, start: number, end: number }>} chunks
+ * @param {number} [totalLen]
  * @returns {number}
  */
-export function pickTokenIndexForTap(tapWx, bounds, tokenCount) {
-  if (!bounds || tokenCount <= 1) return 0;
+export function pickChunkIndexForTap(tapWx, bounds, chunks, totalLen) {
+  if (!bounds || !chunks || chunks.length <= 1) return 0;
   const width = Math.max(1, bounds.maxX - bounds.minX);
   const ratio = Math.max(0, Math.min(0.9999, (tapWx - bounds.minX) / width));
-  return Math.floor(ratio * tokenCount);
+  const span = Math.max(1, totalLen || chunks[chunks.length - 1].end || 1);
+  const targetChar = ratio * span;
+
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < chunks.length; i++) {
+    const mid = (chunks[i].start + chunks[i].end) * 0.5;
+    if (targetChar >= chunks[i].start && targetChar <= chunks[i].end) return i;
+    const d = Math.abs(targetChar - mid);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+/**
+ * Determine whether a drag starting at `startPt` is far enough outside an inspected equation
+ * to escape Inspect mode into a brand-new equation (instead of rewriting the selected chunk).
+ * Generous vertical margin (`4h` below) keeps comfortable below-equation handwriting working.
+ *
+ * @param {[number, number]} startPt
+ * @param {{ minX: number, minY: number, maxX: number, maxY: number }} bounds
+ * @param {number} [viewportScale=1]
+ * @returns {boolean}
+ */
+export function isFarOutsideInspectedNode(startPt, bounds, viewportScale = 1) {
+  if (!startPt || !bounds) return false;
+  const vScale = Math.max(0.15, viewportScale || 1);
+  const h = Math.max(26 / vScale, Math.min(95 / vScale, (bounds.maxY - bounds.minY) * 0.7));
+  const [wx, wy] = startPt;
+  if (wy > bounds.maxY + 4.2 * h) return true;
+  if (wy < bounds.minY - 3.5 * h) return true;
+  if (wx > bounds.maxX + 6.0 * h) return true;
+  if (wx < bounds.minX - 4.0 * h) return true;
+  return false;
+}
+
+/**
+ * Guarded Disjoint X-Cluster Spatial Stroke Ordering for CTC inference:
+ * - Merges strokes whose `[minX, maxX]` X-intervals overlap transitively into X-clusters.
+ * - Preserves exact chronological draw order INSIDE each cluster (protects `\frac`, `\sqrt`,
+ *   `\sum_i^n`, `\int_a^b`, and multi-stroke letters like `t`, `+`, `=`, `x`, `\pi`).
+ * - Sorts disjoint clusters left-to-right so retroactive `(`, late `\dot` over an earlier
+ *   letter, or a replacement written into a scribbled-out middle gap align monotonically for CTC.
+ * - Multi-row matrix bail-out: if strokes form >= 2 vertically disjoint horizontal bands with
+ *   no wide horizontal fraction bar bridging them, returns original chronological order untouched.
+ * - Identity no-op on normal left-to-right writing.
+ *
+ * @param {Array<Array<[number, number]>>} strokes
+ * @returns {Array<Array<[number, number]>>}
+ */
+export function orderStrokesSpatially(strokes) {
+  if (!strokes || strokes.length <= 1) return strokes || [];
+
+  const meta = [];
+  for (let i = 0; i < strokes.length; i++) {
+    const pts = strokes[i];
+    if (!pts || pts.length === 0) continue;
+    const b = computeStrokeBounds(pts);
+    meta.push({ idx: i, pts, minX: b.minX, maxX: b.maxX, minY: b.minY, maxY: b.maxY, w: b.w, h: b.h });
+  }
+  if (meta.length <= 1) return strokes;
+
+  // 1. Multi-row matrix bail-out: detect >= 2 vertically disjoint rows of non-dot glyphs without a spanning bar
+  const maxDim = Math.max(...meta.map((m) => Math.max(m.w, m.h)), 1);
+  const dotCutoff = Math.max(4, maxDim * 0.14);
+  const ySorted = meta.slice().sort((a, b) => a.minY - b.minY);
+  const yBands = [];
+  for (const m of ySorted) {
+    const isRealGlyph = Math.max(m.w, m.h) > dotCutoff;
+    const isWideFlat = m.w > dotCutoff * 2 && m.h < 0.25 * m.w;
+    const last = yBands[yBands.length - 1];
+    if (!last || m.minY > last.maxY) {
+      yBands.push({
+        minY: m.minY,
+        maxY: m.maxY,
+        glyphCount: isRealGlyph ? 1 : 0,
+        hasWideFlat: isWideFlat,
+      });
+    } else {
+      if (m.maxY > last.maxY) last.maxY = m.maxY;
+      if (isRealGlyph) last.glyphCount++;
+      if (isWideFlat) last.hasWideFlat = true;
+    }
+  }
+  const hasSpanningBar = yBands.some((b) => b.hasWideFlat);
+  const multiRowBands = yBands.filter((b) => b.glyphCount >= 2);
+  if (multiRowBands.length >= 2 && !hasSpanningBar) {
+    return strokes;
+  }
+
+  // 2. Sweep-line merge of overlapping [minX, maxX] intervals into disjoint X-clusters
+  const xSorted = meta.slice().sort((a, b) => a.minX - b.minX || a.idx - b.idx);
+  const clusters = [];
+  for (const m of xSorted) {
+    const last = clusters[clusters.length - 1];
+    if (!last || m.minX > last.maxX) {
+      clusters.push({ minX: m.minX, maxX: m.maxX, items: [m] });
+    } else {
+      if (m.maxX > last.maxX) last.maxX = m.maxX;
+      last.items.push(m);
+    }
+  }
+
+  // 3. Emit clusters left-to-right, preserving exact chronological order inside each cluster
+  const ordered = [];
+  for (const c of clusters) {
+    c.items.sort((a, b) => a.idx - b.idx);
+    for (const m of c.items) {
+      ordered.push(m.pts);
+    }
+  }
+  return ordered;
 }
 
 /**

@@ -764,6 +764,11 @@
   opacity: 0.65;
 }
 
+.ink-bar-preview.is-inspect-scroll {
+  mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+}
+
 .ink-bar-preview .katex-display {
   margin: 0;
   text-align: left;
@@ -950,6 +955,14 @@
 
 .ink-splice-muted {
   opacity: 0.45;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ink-splice-ellipsis {
+  font-size: 13px;
+  color: var(--ink-subtle);
 }
 
 .ink-splice-slot {
@@ -1046,19 +1059,12 @@
   border-color: var(--danger);
 }
 
-.ink-patch-sym {
-  min-width: 28px;
-  padding: 2px 7px;
-  font-family: var(--font-mono);
-  font-size: 13px;
-}
-
-.ink-patch-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--ui-border);
+.ink-inspect-hint {
+  font-size: 12px;
+  color: var(--ink-muted);
+  padding: 0 4px 0 2px;
+  white-space: nowrap;
   flex-shrink: 0;
-  margin: 0 1px;
 }
 
 /* Mobile-only compact bottom-left zoom capsule (desktop already has toolbar zoom + wheel) */

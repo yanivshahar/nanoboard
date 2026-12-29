@@ -8,7 +8,7 @@ import { LatexOverlay } from './renderer/latexOverlay.js?v=7';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
 import { ToolRegistry } from './tools/toolRegistry.js?v=8';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js?v=8';
+import { createMathInkTool } from './tools/mathInkTool.js?v=9';
 import { createEraserTool } from './tools/eraserTool.js';
 import { createLatexTool } from './tools/latexTool.js';
 import { createSelectTool } from './tools/selectTool.js';

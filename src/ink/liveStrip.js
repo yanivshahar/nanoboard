@@ -1,5 +1,6 @@
 import { renderLatexContent } from '../model/latex.js';
 import { resolveColor } from '../model/palette.js';
+import { extractNeighborContext } from './mathAst.js?v=9';
 
 const BAR_ICONS = {
   undo: `<svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
@@ -8,22 +9,12 @@ const BAR_ICONS = {
   check: `<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>`,
 };
 
-/** Quick 1-tap math patch symbols shown in Token Inspect mode. */
-const QUICK_TOKEN_SYMBOLS = [
-  { label: '(', title: 'Insert ( before token', kind: 'insert-before', snippet: '(' },
-  { label: ')', title: 'Insert ) after token', kind: 'insert-after', snippet: ')' },
-  { label: 'ẋ', title: 'Add dot accent (\\dot{})', kind: 'wrap-dot', snippet: '' },
-  { label: '·', title: 'Insert \\cdot after token', kind: 'insert-after', snippet: '\\cdot' },
-  { label: '−', title: 'Insert - after token', kind: 'insert-after', snippet: '-' },
-  { label: '+', title: 'Insert + after token', kind: 'insert-after', snippet: '+' },
-];
-
 /**
  * Slim docked top bar (44px) for Math Ink:
- * - **Live / Splicing:** Streams KaTeX preview (with muted old context when appending/splicing)
- *   + compact chunk-only fix chips beneath the bar.
- * - **Token Inspect:** Tap any committed equation to inspect modular KaTeX token pills and
- *   rewrite, insert before/after, delete, or 1-tap patch a single piece without exploding the whole line.
+ * - **Live / Splicing:** Streams KaTeX preview (showing only neighboring chunks around an active
+ *   splice slot) + compact chunk-only fix chips beneath the bar.
+ * - **Chunk Inspect:** Tap any committed equation to pick a semantic math chunk and simply
+ *   start drawing to replace it, or arm `+←` / `→+` / `⌫` (3 minimal pills, zero clutter).
  * - **Responsive `Auto` pill:** Inline on desktop, bottom-right thumb zone on mobile.
  */
 export class MathInkStripUI {
@@ -41,9 +32,9 @@ export class MathInkStripUI {
    *   onClear: () => void,
    *   onEditRaw: () => void,
    *   onCommit: () => void,
-   *   onInspectSelectToken: (idx: number) => void,
-   *   onInspectStartSplice: (mode: 'replace' | 'insert-before' | 'insert-after') => void,
-   *   onInspectQuickAction: (action: { kind: 'delete' | 'insert-before' | 'insert-after' | 'wrap-dot', snippet?: string }) => void,
+   *   onInspectSelectChunk: (idx: number) => void,
+   *   onInspectToggleArm: (action: 'insert-before' | 'insert-after') => void,
+   *   onInspectDelete: () => void,
    * }} deps
    */
   constructor(rootEl, deps) {
@@ -65,7 +56,7 @@ export class MathInkStripUI {
 
     /** @type {{ prefix: string, suffix: string, chunkDisplay: string, hint?: string } | null} */
     this._spliceContext = null;
-    /** @type {{ tokens: Array<{ text: string }>, selectedIdx: number } | null} */
+    /** @type {{ chunks: Array<{ text: string }>, selectedIdx: number, armedAction: 'replace' | 'insert-before' | 'insert-after' } | null} */
     this._inspectState = null;
 
     this._lastPreviewKey = '';
@@ -96,7 +87,7 @@ export class MathInkStripUI {
           <button type="button" class="ink-icon-btn ink-icon-primary" id="ink-place" title="Place equation (Enter)" aria-label="Place equation">${BAR_ICONS.check}</button>
         </div>
       </div>
-      <div class="ink-alts-strip hidden" id="ink-alts" role="listbox" aria-label="Math ink suggestions and patch actions"></div>
+      <div class="ink-alts-strip hidden" id="ink-alts" role="listbox" aria-label="Math ink suggestions and chunk actions"></div>
     `;
 
     // Compact bottom-left zoom capsule (mobile only via CSS)
@@ -187,7 +178,7 @@ export class MathInkStripUI {
    *   canReopenLast?: boolean,
    *   quickFixMode?: boolean,
    *   spliceContext?: { prefix: string, suffix: string, chunkDisplay: string, hint?: string } | null,
-   *   inspectState?: { tokens: Array<{ text: string }>, selectedIdx: number } | null,
+   *   inspectState?: { chunks: Array<{ text: string }>, selectedIdx: number, armedAction: 'replace' | 'insert-before' | 'insert-after' } | null,
    *   autoCommit?: boolean,
    *   recognizing?: boolean,
    *   displayLatex?: string,
@@ -217,40 +208,40 @@ export class MathInkStripUI {
     const theme = this.deps.getTheme();
     this._previewEl.style.color = resolveColor(this.deps.getColor(), theme);
 
-    const isInspecting = Boolean(this._inspectState && this._inspectState.tokens.length > 0);
+    const isInspecting = Boolean(this._inspectState && this._inspectState.chunks.length > 0);
     const isSplicing = Boolean(this._spliceContext);
 
-    // 1. Preview region (Token Inspect pills vs Splicing context vs Live/Quick-fix preview)
     if (isInspecting) {
-      this._renderInspectTokens(katex);
+      this._renderInspectChunks(katex);
     } else if (isSplicing) {
       this._renderSplicePreview(katex);
     } else {
       this._renderLivePreview(katex);
     }
 
+    this._previewEl.classList.toggle('is-inspect-scroll', isInspecting);
     this._previewEl.classList.toggle(
       'is-recognizing',
       !isInspecting && this._recognizing && this._status.state === 'ready'
     );
     this._barRowEl.classList.toggle('is-continuing', isSplicing || isInspecting);
-    this._barRowEl.classList.toggle('is-quick-fix', !isInspecting && !isSplicing && this._quickFixMode && this._strokeCount === 0);
+    this._barRowEl.classList.toggle(
+      'is-quick-fix',
+      !isInspecting && !isSplicing && this._quickFixMode && this._strokeCount === 0
+    );
 
-    // 2. Slim bottom strip (Token Inspect actions vs Chunk-scoped fix chips)
     if (isInspecting) {
       this._renderInspectActions();
     } else {
       this._syncAltsStrip(katex);
     }
 
-    // 3. Auto-commit toggle pill
     this._autoBtn.classList.toggle('is-on', this._autoCommit);
     this._autoBtn.setAttribute('aria-pressed', this._autoCommit ? 'true' : 'false');
     this._autoBtn.title = this._autoCommit
       ? 'Auto-place on new line: ON (tap to switch to manual ✓)'
       : 'Auto-place on new line: OFF (manual ✓ only)';
 
-    // 4. Action button states
     const hasStrokes = this._strokeCount > 0;
     const hasLatex = Boolean(this._displayLatex.trim()) || isInspecting;
     const canUndo = hasStrokes || this._canUndoClear || this._canReopenLast;
@@ -265,14 +256,11 @@ export class MathInkStripUI {
 
     this._clearBtn.disabled = !hasStrokes && !isInspecting && !isSplicing;
     this._clearBtn.title = isInspecting
-      ? 'Close token editor (Esc)'
+      ? 'Close chunk editor (Esc)'
       : isSplicing
         ? 'Cancel patch (Esc)'
         : 'Clear ink (Esc — tap Undo to restore)';
     this._editBtn.disabled = !hasLatex;
-    this._editBtn.title = isInspecting || (this._quickFixMode && !hasStrokes)
-      ? 'Edit raw LaTeX'
-      : 'Edit raw LaTeX';
     this._placeBtn.disabled = !hasStrokes;
     this._placeBtn.classList.toggle('is-near-cap', this._nearCap && hasStrokes);
   }
@@ -291,7 +279,7 @@ export class MathInkStripUI {
       this._previewEl.innerHTML =
         this._strokeCount > 0
           ? `<span class="ink-strip-hint">Recognizing…</span>`
-          : `<span class="ink-strip-hint">Draw math · Tap equation to patch</span>`;
+          : `<span class="ink-strip-hint">Draw math · Tap equation to edit</span>`;
     } else {
       const { html } = renderLatexContent(katex, this._displayLatex, 'math');
       this._previewEl.innerHTML = html;
@@ -302,14 +290,16 @@ export class MathInkStripUI {
   _renderSplicePreview(katex) {
     const sc = this._spliceContext;
     if (!sc) return;
-    const key = `splice|${Boolean(katex)}|${sc.prefix}|${sc.chunkDisplay}|${sc.suffix}|${sc.hint || ''}|${this._strokeCount > 0 ? 1 : 0}`;
+    const ctx = extractNeighborContext(sc.prefix, sc.suffix);
+    const key = `splice|${Boolean(katex)}|${ctx.prevClipped ? 1 : 0}|${ctx.prevSnippet}|${sc.chunkDisplay}|${ctx.nextSnippet}|${ctx.nextClipped ? 1 : 0}|${sc.hint || ''}|${this._strokeCount > 0 ? 1 : 0}`;
     if (key === this._lastPreviewKey) return;
     this._lastPreviewKey = key;
 
     const parts = [];
-    if (sc.prefix) {
-      const { html } = renderLatexContent(katex, sc.prefix, 'math');
-      parts.push(`<span class="ink-splice-muted">${html}</span>`);
+    if (ctx.prevSnippet) {
+      const { html } = renderLatexContent(katex, ctx.prevSnippet, 'math');
+      const dots = ctx.prevClipped ? '<span class="ink-splice-ellipsis">…</span>' : '';
+      parts.push(`<span class="ink-splice-muted">${dots}${html}</span>`);
     }
     if (sc.chunkDisplay) {
       const { html } = renderLatexContent(katex, sc.chunkDisplay, 'math');
@@ -318,22 +308,23 @@ export class MathInkStripUI {
       const placeholder = this._strokeCount > 0 ? '…' : sc.hint || 'Draw here';
       parts.push(`<span class="ink-splice-slot"><span class="ink-strip-hint">${this._escape(placeholder)}</span></span>`);
     }
-    if (sc.suffix) {
-      const { html } = renderLatexContent(katex, sc.suffix, 'math');
-      parts.push(`<span class="ink-splice-muted">${html}</span>`);
+    if (ctx.nextSnippet) {
+      const { html } = renderLatexContent(katex, ctx.nextSnippet, 'math');
+      const dots = ctx.nextClipped ? '<span class="ink-splice-ellipsis">…</span>' : '';
+      parts.push(`<span class="ink-splice-muted">${html}${dots}</span>`);
     }
 
     this._previewEl.innerHTML = `<span class="ink-splice-wrap">${parts.join('')}</span>`;
     const slotEl = this._previewEl.querySelector('.ink-splice-slot');
     if (slotEl) {
-      slotEl.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      slotEl.scrollIntoView({ inline: 'center', block: 'nearest' });
     }
   }
 
-  _renderInspectTokens(katex) {
+  _renderInspectChunks(katex) {
     const st = this._inspectState;
     if (!st) return;
-    const key = `inspect|${Boolean(katex)}|${st.selectedIdx}|${st.tokens.map((t) => t.text).join('||')}`;
+    const key = `inspect|${Boolean(katex)}|${st.selectedIdx}|${st.chunks.map((c) => c.text).join('||')}`;
     if (key === this._lastPreviewKey) return;
     this._lastPreviewKey = key;
 
@@ -341,15 +332,15 @@ export class MathInkStripUI {
     stripEl.className = 'ink-token-strip';
 
     let selectedBtn = null;
-    for (let i = 0; i < st.tokens.length; i++) {
-      const tok = st.tokens[i];
+    for (let i = 0; i < st.chunks.length; i++) {
+      const chunk = st.chunks[i];
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `ink-token-pill${i === st.selectedIdx ? ' is-selected' : ''}`;
-      btn.title = `Select ${tok.text}`;
-      const { html } = renderLatexContent(katex, tok.text, 'math');
+      btn.title = `Select chunk: ${chunk.text}`;
+      const { html } = renderLatexContent(katex, chunk.text, 'math');
       btn.innerHTML = html;
-      btn.addEventListener('click', () => this.deps.onInspectSelectToken(i));
+      btn.addEventListener('click', () => this.deps.onInspectSelectChunk(i));
       stripEl.appendChild(btn);
       if (i === st.selectedIdx) selectedBtn = btn;
     }
@@ -357,17 +348,28 @@ export class MathInkStripUI {
     this._previewEl.innerHTML = '';
     this._previewEl.appendChild(stripEl);
     if (selectedBtn) {
-      selectedBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      selectedBtn.scrollIntoView({ inline: 'center', block: 'nearest' });
     }
   }
 
   _renderInspectActions() {
-    const key = `inspect-actions|${this._inspectState?.selectedIdx ?? 0}`;
+    const armed = this._inspectState?.armedAction || 'replace';
+    const key = `inspect-actions|${armed}`;
     this._altsEl.classList.remove('hidden');
     if (key === this._lastAltsKey) return;
     this._lastAltsKey = key;
 
     this._altsEl.innerHTML = '';
+
+    const hint = document.createElement('span');
+    hint.className = 'ink-inspect-hint';
+    hint.textContent =
+      armed === 'insert-before'
+        ? 'Draw to insert before'
+        : armed === 'insert-after'
+          ? 'Draw to insert after'
+          : 'Draw to replace';
+    this._altsEl.appendChild(hint);
 
     const addBtn = (label, title, cls, onClick) => {
       const btn = document.createElement('button');
@@ -379,28 +381,19 @@ export class MathInkStripUI {
       this._altsEl.appendChild(btn);
     };
 
-    addBtn('+← Ink', 'Handwrite to insert before selected token', '', () =>
-      this.deps.onInspectStartSplice('insert-before')
+    addBtn(
+      '+←',
+      'Insert by drawing before selected chunk',
+      armed === 'insert-before' ? 'is-primary' : '',
+      () => this.deps.onInspectToggleArm('insert-before')
     );
-    addBtn('Rewrite', 'Handwrite to replace selected token', 'is-primary', () =>
-      this.deps.onInspectStartSplice('replace')
+    addBtn(
+      '→+',
+      'Insert by drawing after selected chunk',
+      armed === 'insert-after' ? 'is-primary' : '',
+      () => this.deps.onInspectToggleArm('insert-after')
     );
-    addBtn('Ink →+', 'Handwrite to insert after selected token', '', () =>
-      this.deps.onInspectStartSplice('insert-after')
-    );
-    addBtn('⌫', 'Delete selected token', 'is-danger', () =>
-      this.deps.onInspectQuickAction({ kind: 'delete' })
-    );
-
-    const sep = document.createElement('span');
-    sep.className = 'ink-patch-sep';
-    this._altsEl.appendChild(sep);
-
-    for (const sym of QUICK_TOKEN_SYMBOLS) {
-      addBtn(sym.label, sym.title, 'ink-patch-sym', () =>
-        this.deps.onInspectQuickAction({ kind: /** @type {any} */ (sym.kind), snippet: sym.snippet })
-      );
-    }
+    addBtn('⌫', 'Delete selected chunk', 'is-danger', () => this.deps.onInspectDelete());
   }
 
   _syncAltsStrip(katex) {
@@ -425,7 +418,6 @@ export class MathInkStripUI {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `ink-alt-pill${i === this._selectedIdx ? ' is-active' : ''}`;
-      // Render ONLY the chunk-scoped candidate in the fix chip so long lines stay compact!
       const { html } = renderLatexContent(katex, alt.chipDisplay || alt.display, 'math');
       btn.innerHTML = html;
       btn.addEventListener('click', () => {

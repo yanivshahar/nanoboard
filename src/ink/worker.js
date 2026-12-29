@@ -6,7 +6,8 @@
 import { strokesToFeatures } from './features.js';
 import { parseNbinBundle, runInference } from './runtime.js';
 import { ctcPrefixBeamSearch, decodeTokenIds } from './decoder.js';
-import { sanitizeLiveLatex, scoreLatexSyntax } from './mathAst.js?v=8';
+import { sanitizeLiveLatex, scoreLatexSyntax } from './mathAst.js?v=9';
+import { orderStrokesSpatially } from './geometry.js?v=9';
 
 /** @type {ReturnType<typeof parseNbinBundle> | null} */
 let model = null;
@@ -134,7 +135,8 @@ self.addEventListener('message', async (ev) => {
         return;
       }
 
-      const { data: feats, length } = strokesToFeatures(strokes, m.features);
+      const orderedStrokes = orderStrokesSpatially(strokes);
+      const { data: feats, length } = strokesToFeatures(orderedStrokes, m.features);
       const maxPoints = m.features?.max_points || 512;
       const { logits, tOut, vocabSize } = runInference(m, feats, length);
       const beamWidth = Math.max(1, Math.min(8, msg.beamWidth || 5));

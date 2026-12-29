@@ -12,14 +12,17 @@ import {
   joinContinuationLatex,
   joinSpliceLatex,
   tokenizeLatexTopLevel,
-  applyTokenQuickAction,
+  chunkLatexTerms,
+  extractNeighborContext,
 } from '../src/ink/mathAst.js';
 import {
   shouldAutoCommitNewStroke,
   detectScribbleErase,
   computeCommittedPlacement,
   findContinuationTarget,
-  pickTokenIndexForTap,
+  pickChunkIndexForTap,
+  isFarOutsideInspectedNode,
+  orderStrokesSpatially,
   transformCachedStrokes,
 } from '../src/ink/geometry.js';
 import { InkSessionCache } from '../src/ink/sessionCache.js';
@@ -253,7 +256,7 @@ test('findContinuationTarget is append-only on right edge with strict non-oscill
   assert.equal(findContinuationTarget([400, 120], [node], 1.0), null);
 });
 
-test('tokenizeLatexTopLevel + applyTokenQuickAction + joinSpliceLatex enable modular midway edits', () => {
+test('tokenizeLatexTopLevel + chunkLatexTerms + extractNeighborContext enable calm semantic chunks', () => {
   const eq = '\\int_{0}^{1} x^{2} + \\frac{a+b}{c} = 0';
   const toks = tokenizeLatexTopLevel(eq);
   assert.deepEqual(
@@ -268,27 +271,74 @@ test('tokenizeLatexTopLevel + applyTokenQuickAction + joinSpliceLatex enable mod
     ['\\mathcal{F}', '\\left(x+1\\right)', '+', '\\ddot{y}']
   );
 
-  // Tap mapping hits the right token across width
-  assert.equal(pickTokenIndexForTap(55, { minX: 50, maxX: 230 }, toks.length), 0);
-  assert.equal(pickTokenIndexForTap(140, { minX: 50, maxX: 230 }, toks.length), 3);
+  // Long equation collapses from 20+ letters into 5 clean semantic math chunks (parens stay intact)
+  const longEq = '\\Gamma_{ij} \\cdot \\pi^n - \\sum_{i=1}^n meo(\\cdot \\dot{w}) + \\cdot = \\int_x^y gdg \\equiv =';
+  const chunks = chunkLatexTerms(longEq);
+  assert.deepEqual(
+    chunks.map((c) => c.text),
+    [
+      '\\Gamma_{ij} \\cdot \\pi^n',
+      '- \\sum_{i=1}^n meo(\\cdot \\dot{w})',
+      '+ \\cdot',
+      '= \\int_x^y gdg',
+      '\\equiv =',
+    ]
+  );
 
-  // 1-tap wrap dot on `x`
-  const simple = 'x + 3y = 0';
-  const sToks = tokenizeLatexTopLevel(simple);
-  const dotted = applyTokenQuickAction(simple, sToks, 0, { kind: 'wrap-dot' });
-  assert.equal(dotted.latex, '\\dot{x} + 3y = 0');
+  // Character-span weighted tap mapping
+  assert.equal(pickChunkIndexForTap(55, { minX: 50, maxX: 250 }, chunks, longEq.length), 0);
+  assert.equal(pickChunkIndexForTap(245, { minX: 50, maxX: 250 }, chunks, longEq.length), 4);
 
-  // 1-tap insert `(` before `3`
-  const parens = applyTokenQuickAction(simple, sToks, 2, { kind: 'insert-before', snippet: '(' });
-  assert.equal(parens.latex, 'x + ( 3 y = 0');
+  // Neighbor context keeps splice bar calm on long equations
+  const ctx = extractNeighborContext('a + b + c', '+ d + e');
+  assert.deepEqual(ctx, {
+    prevSnippet: '+ c',
+    prevClipped: true,
+    nextSnippet: '+ d',
+    nextClipped: true,
+  });
 
-  // 1-tap delete `3`
-  const del = applyTokenQuickAction(simple, sToks, 2, { kind: 'delete' });
-  assert.equal(del.latex, 'x + y = 0');
+  // Escape guardrail: nearby rewrite stays in Inspect, far jump escapes to new equation
+  const nodeBounds = { minX: 100, minY: 100, maxX: 300, maxY: 140 };
+  assert.equal(isFarOutsideInspectedNode([150, 190], nodeBounds, 1.0), false);
+  assert.equal(isFarOutsideInspectedNode([150, 320], nodeBounds, 1.0), true);
 
   // Splice joiner keeps safe spacing around commands
   assert.equal(joinSpliceLatex('\\alpha', 'x', '+ 1'), '\\alpha x + 1');
   assert.equal(joinContinuationLatex('x+1', '= 0'), 'x+1 = 0');
+});
+
+test('orderStrokesSpatially fixes retroactive strokes while preserving fractions, multi-stroke glyphs, and matrices', () => {
+  const sA = [[50, 10], [70, 40]];
+  const sPlusH = [[95, 25], [125, 25]];
+  const sPlusV = [[110, 10], [110, 40]];
+  const sB = [[150, 10], [170, 40]];
+  const sRetroLeftParen = [[20, 5], [15, 25], [20, 45]];
+  const sMidReplacement = [[100, 10], [120, 40]];
+
+  // 1. Normal L->R order is an exact identity no-op (including multi-stroke `+` preserving H before V)
+  const normal = [sA, sPlusH, sPlusV, sB];
+  assert.deepEqual(orderStrokesSpatially(normal), normal);
+
+  // 2. Retroactive `(` drawn at end snaps cleanly to the front
+  assert.deepEqual(orderStrokesSpatially([sA, sB, sRetroLeftParen]), [sRetroLeftParen, sA, sB]);
+
+  // 3. Scribble-erase middle gap + replacement drawn at end snaps back into middle
+  assert.deepEqual(orderStrokesSpatially([sA, sB, sMidReplacement]), [sA, sMidReplacement, sB]);
+
+  // 4. Spanning fraction bar bridges numerator + denominator into one cluster (chronological order untouched!)
+  const num = [[120, 10], [140, 30]];
+  const den = [[110, 60], [150, 80]];
+  const bar = [[100, 45], [160, 45]];
+  assert.deepEqual(orderStrokesSpatially([num, bar, den]), [num, bar, den]);
+
+  // 5. Multi-row 2x2 matrix bails out and preserves row-major order (never scrambled to column-major!)
+  const r1c1 = [[10, 10], [25, 35]];
+  const r1c2 = [[60, 10], [75, 35]];
+  const r2c1 = [[10, 65], [25, 90]];
+  const r2c2 = [[60, 65], [75, 90]];
+  const mat = [r1c1, r1c2, r2c1, r2c2];
+  assert.deepEqual(orderStrokesSpatially(mat), mat);
 });
 
 test('transformCachedStrokes + InkSessionCache preserve chunk invariants', () => {

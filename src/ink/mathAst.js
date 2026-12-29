@@ -7,7 +7,7 @@
  * renders a clean live preview (with `\square` placeholders for open slots).
  */
 
-export { shouldAutoCommitNewStroke, detectScribbleErase } from './geometry.js?v=8';
+export { shouldAutoCommitNewStroke, detectScribbleErase } from './geometry.js?v=9';
 
 const TOKEN_RE = /\\(?:begin|end)\{[a-zA-Z*]+\}|\\([a-zA-Z]+|[^a-zA-Z\s])|(\S)/g;
 
@@ -450,47 +450,121 @@ export function tokenizeLatexTopLevel(latex) {
   return tokens;
 }
 
+const CHUNK_SPLIT_OPS = new Set([
+  '+',
+  '-',
+  '=',
+  '<',
+  '>',
+  ',',
+  '\\pm',
+  '\\mp',
+  '\\equiv',
+  '\\approx',
+  '\\sim',
+  '\\le',
+  '\\ge',
+  '\\leq',
+  '\\geq',
+  '\\neq',
+  '\\ne',
+  '\\to',
+  '\\rightarrow',
+  '\\mapsto',
+  '\\implies',
+  '\\iff',
+]);
+
+const CHUNK_FALLBACK_OPS = new Set(['\\cdot', '\\times']);
+
 /**
- * Apply a 1-tap modular token edit (`delete`, `insert-before`, `insert-after`, `wrap-dot`)
- * to `latex` at token index `idx`, returning the updated LaTeX and next selected token index.
+ * Group top-level LaTeX tokens into readable semantic math chunks (terms split at top-level
+ * additive/relation operators, keeping each leading operator attached to its following term
+ * and keeping balanced `(...)`/`[...]` groups intact).
+ *
+ * Fallback: if a single giant chunk has > 10 tokens with no additive/relation split, split at
+ * top-level `\cdot`/`\times` so long products stay manageable.
  *
  * @param {string} latex
- * @param {Array<{ text: string, start: number, end: number }>} tokens
- * @param {number} idx
- * @param {{ kind: 'delete' | 'insert-before' | 'insert-after' | 'wrap-dot', snippet?: string }} action
- * @returns {{ latex: string, nextIdx: number }}
+ * @returns {Array<{ text: string, start: number, end: number }>}
  */
-export function applyTokenQuickAction(latex, tokens, idx, action) {
-  if (!tokens || idx < 0 || idx >= tokens.length) {
-    return { latex, nextIdx: 0 };
-  }
-  const tok = tokens[idx];
-  const prefix = latex.slice(0, tok.start);
-  const suffix = latex.slice(tok.end);
+export function chunkLatexTerms(latex) {
+  const s = latex || '';
+  const tokens = tokenizeLatexTopLevel(s);
+  if (tokens.length <= 1) return tokens;
 
-  if (action.kind === 'delete') {
-    const nextLatex = joinSpliceLatex(prefix, '', suffix);
-    const nextTokens = tokenizeLatexTopLevel(nextLatex);
-    return { latex: nextLatex, nextIdx: Math.min(idx, Math.max(0, nextTokens.length - 1)) };
+  const chunks = [];
+  let parenDepth = 0;
+  let chunkStartIdx = 0;
+
+  const flushChunk = (fromIdx, toIdx) => {
+    if (fromIdx > toIdx) return;
+    const count = toIdx - fromIdx + 1;
+    // Fallback split only for extra-long single chunks (> 10 atoms) at top-level \cdot/\times
+    if (count > 10) {
+      let subStart = fromIdx;
+      let subDepth = 0;
+      const subChunks = [];
+      for (let k = fromIdx; k <= toIdx; k++) {
+        const t = tokens[k].text;
+        if (k > subStart && subDepth === 0 && CHUNK_FALLBACK_OPS.has(t)) {
+          subChunks.push([subStart, k - 1]);
+          subStart = k;
+        }
+        if (t === '(' || t === '[') subDepth++;
+        else if ((t === ')' || t === ']') && subDepth > 0) subDepth--;
+      }
+      subChunks.push([subStart, toIdx]);
+      if (subChunks.length > 1) {
+        for (const [a, b] of subChunks) {
+          const start = tokens[a].start;
+          const end = tokens[b].end;
+          const text = s.slice(start, end).trim();
+          if (text) chunks.push({ text, start, end });
+        }
+        return;
+      }
+    }
+
+    const start = tokens[fromIdx].start;
+    const end = tokens[toIdx].end;
+    const text = s.slice(start, end).trim();
+    if (text) chunks.push({ text, start, end });
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i].text;
+    const isSplit = i > chunkStartIdx && parenDepth === 0 && CHUNK_SPLIT_OPS.has(t);
+    // Avoid creating a degenerate standalone operator chunk if previous token was also a split op
+    const prevWasSplit = i > 0 && CHUNK_SPLIT_OPS.has(tokens[i - 1].text);
+    if (isSplit && !prevWasSplit) {
+      flushChunk(chunkStartIdx, i - 1);
+      chunkStartIdx = i;
+    }
+
+    if (t === '(' || t === '[') parenDepth++;
+    else if ((t === ')' || t === ']') && parenDepth > 0) parenDepth--;
   }
 
-  if (action.kind === 'insert-before') {
-    const snip = action.snippet || '';
-    const nextLatex = joinSpliceLatex(prefix, _joinTwoLatex(snip, tok.text), suffix);
-    return { latex: nextLatex, nextIdx: idx + 1 };
-  }
+  flushChunk(chunkStartIdx, tokens.length - 1);
+  return chunks;
+}
 
-  if (action.kind === 'insert-after') {
-    const snip = action.snippet || '';
-    const nextLatex = joinSpliceLatex(prefix, _joinTwoLatex(tok.text, snip), suffix);
-    return { latex: nextLatex, nextIdx: idx + 1 };
-  }
-
-  if (action.kind === 'wrap-dot') {
-    const wrapped = tok.text.startsWith('\\dot{') ? tok.text : `\\dot{${tok.text}}`;
-    const nextLatex = joinSpliceLatex(prefix, wrapped, suffix);
-    return { latex: nextLatex, nextIdx: idx };
-  }
-
-  return { latex, nextIdx: idx };
+/**
+ * Return only the immediately neighboring chunk(s) around an active splice slot so the
+ * 44px preview bar stays calm and readable even on long equations.
+ *
+ * @param {string} prefix
+ * @param {string} suffix
+ * @returns {{ prevSnippet: string, prevClipped: boolean, nextSnippet: string, nextClipped: boolean }}
+ */
+export function extractNeighborContext(prefix, suffix) {
+  const preChunks = chunkLatexTerms(prefix || '');
+  const sufChunks = chunkLatexTerms(suffix || '');
+  return {
+    prevSnippet: preChunks.length > 0 ? preChunks[preChunks.length - 1].text : '',
+    prevClipped: preChunks.length > 1,
+    nextSnippet: sufChunks.length > 0 ? sufChunks[0].text : '',
+    nextClipped: sufChunks.length > 1,
+  };
 }
