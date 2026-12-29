@@ -211,7 +211,7 @@ body {
   pointer-events: none;
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1240px) {
   #page-bar {
     bottom: calc(70px + var(--safe-bottom));
   }

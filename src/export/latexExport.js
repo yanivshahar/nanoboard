@@ -9,7 +9,7 @@ import {
   getLatexWorldBounds,
   pickPrimaryPageForBounds,
   resolveExportTheme,
-} from './exportCommon.js?v=15';
+} from './exportCommon.js?v=16';
 
 const TEX_PT_PER_MM = 72.27 / 25.4;
 const TEN_PT_MM = (10 * 25.4) / 72.27; // 3.514598mm per 10pt em baseline

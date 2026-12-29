@@ -6,6 +6,8 @@ import {
   nextTheme,
   resolveColor,
 } from '../model/palette.js?v=14';
+import { MIN_SCALE, MAX_SCALE } from '../core/viewport.js?v=14';
+import { isNotebookLayout } from '../model/notebook.js?v=16';
 
 const TOOL_ICONS = {
   pen: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
@@ -18,6 +20,8 @@ const TOOL_ICONS = {
   whiteboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
   yellow: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>`,
   blackboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
+  zoomOut: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>`,
+  zoomIn: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`,
   edit: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
   copy: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
   trash: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
@@ -39,6 +43,7 @@ export class ToolbarUI {
    *   viewport: import('../core/viewport.js').Viewport,
    *   state: import('../core/state.js').BoardState,
    *   getTheme: () => import('../model/types.js').ThemeMode,
+   *   getConfig?: () => import('../model/types.js').BoardConfig,
    *   onToggleTheme: () => void,
    *   onResetView?: () => void,
    *   onEditSelected: () => void,
@@ -159,6 +164,20 @@ export class ToolbarUI {
     this._themeBtn.setAttribute('aria-label', 'Cycle board surface');
     this._themeBtn.addEventListener('click', () => this.deps.onToggleTheme());
 
+    const zoomStepper = document.createElement('div');
+    zoomStepper.className = 'zoom-stepper';
+
+    this._zoomOutBtn = document.createElement('button');
+    this._zoomOutBtn.type = 'button';
+    this._zoomOutBtn.className = 'icon-btn zoom-step-btn';
+    this._zoomOutBtn.title = 'Zoom out (-)';
+    this._zoomOutBtn.setAttribute('aria-label', 'Zoom out');
+    this._zoomOutBtn.innerHTML = TOOL_ICONS.zoomOut;
+    this._zoomOutBtn.addEventListener('click', () => {
+      const vp = this.deps.viewport;
+      vp.zoomAt(1 / 1.2, vp.stageWidth * 0.5, vp.stageHeight * 0.5);
+    });
+
     this._zoomBtn = document.createElement('button');
     this._zoomBtn.type = 'button';
     this._zoomBtn.className = 'icon-btn zoom-btn';
@@ -169,8 +188,23 @@ export class ToolbarUI {
       else this.deps.viewport.reset();
     });
 
+    this._zoomInBtn = document.createElement('button');
+    this._zoomInBtn.type = 'button';
+    this._zoomInBtn.className = 'icon-btn zoom-step-btn';
+    this._zoomInBtn.title = 'Zoom in (+)';
+    this._zoomInBtn.setAttribute('aria-label', 'Zoom in');
+    this._zoomInBtn.innerHTML = TOOL_ICONS.zoomIn;
+    this._zoomInBtn.addEventListener('click', () => {
+      const vp = this.deps.viewport;
+      vp.zoomAt(1.2, vp.stageWidth * 0.5, vp.stageHeight * 0.5);
+    });
+
+    zoomStepper.appendChild(this._zoomOutBtn);
+    zoomStepper.appendChild(this._zoomBtn);
+    zoomStepper.appendChild(this._zoomInBtn);
+
     viewGroup.appendChild(this._themeBtn);
-    viewGroup.appendChild(this._zoomBtn);
+    viewGroup.appendChild(zoomStepper);
     el.appendChild(viewGroup);
   }
 
@@ -189,6 +223,7 @@ export class ToolbarUI {
       this._renderSelectionBar();
     });
     this.deps.bus.on('viewport:change', () => this._syncZoom());
+    this.deps.bus.on('config:change', () => this._syncZoom());
     this.deps.bus.on('selection:change', () => this._renderSelectionBar());
     this.deps.bus.on('state:change', () => {
       if (this.deps.tools.selectedId) {
@@ -236,8 +271,19 @@ export class ToolbarUI {
   }
 
   _syncZoom() {
-    const pct = Math.round(this.deps.viewport.scale * 100);
+    const scale = this.deps.viewport.scale;
+    const pct = Math.round(scale * 100);
+    const isNb = isNotebookLayout(this.deps.getConfig?.().layout);
     this._zoomBtn.textContent = `${pct}%`;
+    this._zoomBtn.title = isNb
+      ? 'Fit page width (0) · Ctrl+Scroll or +/- to zoom'
+      : 'Reset view (0) · Scroll or +/- to zoom';
+    this._zoomBtn.setAttribute(
+      'aria-label',
+      isNb ? `Zoom ${pct}% — click to fit page width` : `Zoom ${pct}% — click to reset view`
+    );
+    this._zoomOutBtn.disabled = scale <= MIN_SCALE + 1e-4;
+    this._zoomInBtn.disabled = scale >= MAX_SCALE - 1e-4;
   }
 
   _renderSelectionBar() {

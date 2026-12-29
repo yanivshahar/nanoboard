@@ -398,3 +398,89 @@ export function pageMmToWorld(layout, pageIndex, xMm, yMm, orientation = 'portra
     wy: rect.y + (yMm / spec.heightMm) * rect.height,
   };
 }
+
+/**
+ * Compute one-way (non-snapping) soft-clamped screen-space pan deltas for wheel scrolling
+ * in Notebook Mode.
+ * - Stops gently at Page 1 top and last page bottom (with room for "+ Add page").
+ * - Never snaps back a user who intentionally panned off-page with Pan / Space+drag.
+ * - Suppresses accidental horizontal trackpad drift when the page fits horizontally,
+ *   while allowing full horizontal scroll when zoomed in or on wide landscape pages.
+ *
+ * @param {{
+ *   layout: import('./types.js').BoardLayout,
+ *   orientation?: import('./types.js').PageOrientation,
+ *   pageCount: number,
+ *   vpX: number,
+ *   vpY: number,
+ *   scale: number,
+ *   stageWidth: number,
+ *   stageHeight: number,
+ *   dx: number,
+ *   dy: number,
+ * }} params
+ * @returns {{ dx: number, dy: number } | null} null if layout is not a notebook layout
+ */
+export function clampNotebookWheelPan({
+  layout,
+  orientation = 'portrait',
+  pageCount,
+  vpX,
+  vpY,
+  scale,
+  stageWidth,
+  stageHeight,
+  dx,
+  dy,
+}) {
+  const spec = getPageSpec(layout, orientation);
+  const bounds = getNotebookBounds(layout, pageCount, orientation);
+  if (!spec || !bounds || stageWidth <= 0 || stageHeight <= 0 || scale <= 0) return null;
+
+  // Vertical soft bounds (calibrated so "+ Add page" stays visible at bottom of last page)
+  const topPad = stageWidth <= 720 ? 60 : 72;
+  const bottomPad = stageWidth <= 1240 ? 184 : 140;
+  const topLimitY = topPad;
+  const bottomLimitY = stageHeight - bottomPad - bounds.maxY * scale;
+
+  let nextY = vpY;
+  if (dy !== 0) {
+    if (bottomLimitY < topLimitY) {
+      if (dy < 0) {
+        nextY = vpY <= bottomLimitY ? vpY : Math.max(bottomLimitY, vpY + dy);
+      } else {
+        nextY = vpY >= topLimitY ? vpY : Math.min(topLimitY, vpY + dy);
+      }
+    } else if (vpY < topLimitY && dy > 0) {
+      nextY = Math.min(topLimitY, vpY + dy);
+    } else if (vpY > bottomLimitY && dy < 0) {
+      nextY = Math.max(bottomLimitY, vpY + dy);
+    }
+  }
+
+  // Horizontal soft bounds (locks accidental trackpad X-drift when page fits horizontally)
+  const paddingX = stageWidth <= 720 ? 12 : 32;
+  const halfW = spec.widthPx * 0.5;
+  const xAtLeftEdge = paddingX + halfW * scale;
+  const xAtRightEdge = stageWidth - paddingX - halfW * scale;
+
+  let nextX = vpX;
+  if (dx !== 0) {
+    if (xAtRightEdge < xAtLeftEdge) {
+      if (dx < 0) {
+        nextX = vpX <= xAtRightEdge ? vpX : Math.max(xAtRightEdge, vpX + dx);
+      } else {
+        nextX = vpX >= xAtLeftEdge ? vpX : Math.min(xAtLeftEdge, vpX + dx);
+      }
+    } else if (vpX < xAtLeftEdge && dx > 0) {
+      nextX = Math.min(xAtLeftEdge, vpX + dx);
+    } else if (vpX > xAtRightEdge && dx < 0) {
+      nextX = Math.max(xAtRightEdge, vpX + dx);
+    }
+  }
+
+  return {
+    dx: nextX - vpX,
+    dy: nextY - vpY,
+  };
+}

@@ -1,4 +1,4 @@
-import { cloneItem } from './state.js?v=15';
+import { cloneItem } from './state.js?v=16';
 import { makeId, round2 } from './id.js';
 import { getStrokeBounds, translateStroke } from '../model/geometry.js';
 import {
@@ -10,7 +10,7 @@ import {
   normalizeLayout,
   normalizeOrientation,
   normalizePattern,
-} from '../model/notebook.js?v=15';
+} from '../model/notebook.js?v=16';
 
 /**
  * Reusable, testable board item & notebook document mutations

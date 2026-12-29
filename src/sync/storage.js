@@ -3,7 +3,7 @@ import {
   isValidBoardConfig,
   normalizePattern,
   sanitizeBoardConfig,
-} from '../model/notebook.js?v=15';
+} from '../model/notebook.js?v=16';
 
 const ROOM_PREFIX = 'nanoboard:v1:room:';
 const THEME_KEY = 'nanoboard:v1:theme';
@@ -136,7 +136,7 @@ export function exportBoardJson(roomId, state) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 /**

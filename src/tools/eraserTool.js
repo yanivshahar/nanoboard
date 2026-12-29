@@ -1,5 +1,5 @@
 import { hitTestStroke } from '../model/geometry.js';
-import { cloneItem } from '../core/state.js?v=15';
+import { cloneItem } from '../core/state.js?v=16';
 
 /**
  * Stroke- and LaTeX-node-level eraser tool.

@@ -1,8 +1,8 @@
 import { createEventBus } from './core/eventBus.js';
 import { Viewport } from './core/viewport.js?v=14';
-import { BoardState } from './core/state.js?v=15';
-import { HistoryManager } from './core/history.js?v=15';
-import { createBoardActions } from './core/actions.js?v=15';
+import { BoardState } from './core/state.js?v=16';
+import { HistoryManager } from './core/history.js?v=16';
+import { createBoardActions } from './core/actions.js?v=16';
 import {
   THEME_LABELS,
   nextTheme,
@@ -11,17 +11,18 @@ import {
 } from './model/palette.js?v=14';
 import {
   MAX_PAGES,
+  clampNotebookWheelPan,
   isNotebookLayout,
   nextPattern,
-} from './model/notebook.js?v=15';
-import { CanvasRenderer } from './renderer/canvasRenderer.js?v=15';
+} from './model/notebook.js?v=16';
+import { CanvasRenderer } from './renderer/canvasRenderer.js?v=16';
 import { LatexOverlay } from './renderer/latexOverlay.js?v=14';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js?v=14';
+import { ToolRegistry } from './tools/toolRegistry.js?v=16';
 import { createPenTool } from './tools/penTool.js';
-import { createEraserTool } from './tools/eraserTool.js?v=15';
+import { createEraserTool } from './tools/eraserTool.js?v=16';
 import { createLatexTool } from './tools/latexTool.js';
-import { createSelectTool } from './tools/selectTool.js?v=15';
+import { createSelectTool } from './tools/selectTool.js?v=16';
 import { createPanTool } from './tools/panTool.js';
 import { MqttRelayTransport } from './sync/mqttRelayTransport.js';
 import { BroadcastTransport } from './sync/broadcastTransport.js';
@@ -36,12 +37,12 @@ import {
   saveRoomSnapshot,
   exportBoardJson,
   importBoardJson,
-} from './sync/storage.js?v=15';
-import { exportBoardLatex } from './export/latexExport.js?v=15';
-import { exportBoardPdf } from './export/pdfExport.js?v=15';
-import { ToolbarUI } from './ui/toolbar.js?v=14';
-import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=15';
-import { PageBarUI } from './ui/pageBar.js?v=15';
+} from './sync/storage.js?v=16';
+import { exportBoardLatex, generateLatexDocument } from './export/latexExport.js?v=16';
+import { exportBoardPdf } from './export/pdfExport.js?v=16';
+import { ToolbarUI } from './ui/toolbar.js?v=16';
+import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=16';
+import { PageBarUI } from './ui/pageBar.js?v=16';
 import { LatexEditorUI } from './ui/latexEditor.js?v=14';
 import { showToast } from './ui/toast.js';
 
@@ -165,7 +166,7 @@ async function bootstrap() {
     if (prev !== layout) {
       if (isNotebookLayout(layout)) {
         actions.focusPage(0);
-        showToast(`${layout.toUpperCase()} Notebook mode`);
+        showToast(`${layout.toUpperCase()} Notebook · Scroll to move, Ctrl+Scroll to zoom`);
       } else {
         showToast('Infinite Canvas mode');
       }
@@ -285,6 +286,22 @@ async function bootstrap() {
       pageBar?.closePopover();
       roomBar?.openShortcutsModal();
     },
+    getNotebookScrollDelta: (dx, dy) => {
+      const cfg = state.getConfig();
+      if (!isNotebookLayout(cfg.layout)) return null;
+      return clampNotebookWheelPan({
+        layout: cfg.layout,
+        orientation: cfg.orientation,
+        pageCount: cfg.pageCount,
+        vpX: viewport.x,
+        vpY: viewport.y,
+        scale: viewport.scale,
+        stageWidth: viewport.stageWidth,
+        stageHeight: viewport.stageHeight,
+        dx,
+        dy,
+      });
+    },
     onDeleteSelected: () => actions.deleteSelected(),
     onCursorMove: (wx, wy) => syncEngine.sendCursor(wx, wy),
   });
@@ -339,6 +356,7 @@ async function bootstrap() {
     viewport,
     state,
     getTheme: () => theme,
+    getConfig: () => state.getConfig(),
     onToggleTheme: () => {
       const next = nextTheme(theme);
       applyTheme(next);
@@ -474,6 +492,25 @@ async function bootstrap() {
       } catch (err) {
         console.warn('[nanoboard] LaTeX export failed:', err);
         showToast('Failed to export LaTeX');
+      }
+    },
+    onCopyLatex: async () => {
+      try {
+        const res = generateLatexDocument({
+          roomId: currentRoomId,
+          items: state.getAllActive(),
+          config: state.getConfig(),
+          theme,
+          katex: katexLib,
+          getLatexBounds: (id) => latexOverlay.getLatexNodeWorldBounds(id),
+          getLatexUnscaledWidth: (id) => latexOverlay.getNodeUnscaledWidth(id),
+        });
+        await navigator.clipboard.writeText(res.tex);
+        const suffix = res.offPageCount > 0 ? ` (${res.offPageCount} off-page omitted)` : '';
+        showToast(`Copied ${res.pageCount}-page LaTeX to clipboard${suffix}`);
+      } catch (err) {
+        console.warn('[nanoboard] Copy LaTeX failed:', err);
+        showToast('Clipboard blocked — use Export LaTeX (.tex) instead');
       }
     },
     onExportJson: () => {

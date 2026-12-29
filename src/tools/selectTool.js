@@ -1,5 +1,5 @@
 import { hitTestStroke, translateStroke } from '../model/geometry.js';
-import { cloneItem } from '../core/state.js?v=15';
+import { cloneItem } from '../core/state.js?v=16';
 
 const SYNC_THROTTLE_MS = 75;
 

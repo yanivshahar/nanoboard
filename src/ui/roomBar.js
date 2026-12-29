@@ -1,4 +1,4 @@
-import { isNotebookLayout } from '../model/notebook.js?v=15';
+import { isNotebookLayout } from '../model/notebook.js?v=16';
 import { showToast } from './toast.js';
 
 const ICONS = {
@@ -69,6 +69,7 @@ export class RoomBarUI {
    *   onSwitchRoom: (roomId: string) => void,
    *   onExportPdf: () => void,
    *   onExportLatex: () => void,
+   *   onCopyLatex?: () => void,
    *   onExportJson: () => void,
    *   onImportJson: (file: File) => void,
    *   onClearBoard: () => void,
@@ -426,6 +427,7 @@ export class RoomBarUI {
       fitBtn.type = 'button';
       fitBtn.className = 'paper-fit-btn';
       fitBtn.textContent = 'Fit page';
+      fitBtn.title = 'Fit page to view (0)';
       fitBtn.addEventListener('click', () => {
         this._closePaper();
         this.deps.onFitView();
@@ -487,6 +489,9 @@ export class RoomBarUI {
     addSectionLabel('Export');
     addItem('Export PDF (Print)', '.pdf', () => this.deps.onExportPdf());
     addItem('Export LaTeX', '.tex', () => this.deps.onExportLatex());
+    if (this.deps.onCopyLatex) {
+      addItem('Copy LaTeX source', 'clipboard', () => this.deps.onCopyLatex());
+    }
     addItem('Export board data', '.json', () => this.deps.onExportJson());
     addSep();
     addItem('Import board data', '.json', () => this._fileInput.click());
@@ -586,9 +591,10 @@ export class RoomBarUI {
           <span>Previous / Next notebook page</span><span class="kbd-hint">PgUp / PgDn · Alt+↑/↓</span>
           <span>Undo / Redo</span><span class="kbd-hint">Ctrl+Z / Ctrl+Shift+Z</span>
           <span>Edit existing LaTeX</span><span class="kbd-hint">Double-click / tap</span>
+          <span>Scroll pages (Notebook)</span><span class="kbd-hint">Scroll · Shift+Scroll</span>
+          <span>Zoom (Notebook / Infinite)</span><span class="kbd-hint">Ctrl+Scroll / Scroll · 2 fingers</span>
+          <span>Zoom in / out / Fit</span><span class="kbd-hint">+ / − / 0</span>
           <span>Temporary Pan</span><span class="kbd-hint">Space + drag</span>
-          <span>Zoom / Pinch</span><span class="kbd-hint">Scroll / 2 fingers</span>
-          <span>Reset / Fit page view</span><span class="kbd-hint">0</span>
           <span>Delete selected</span><span class="kbd-hint">Del / Backspace</span>
         </div>
         <div class="modal-actions">

@@ -1,8 +1,8 @@
 import { createEventBus } from '../src/core/eventBus.js';
 import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js?v=14';
-import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js?v=15';
-import { HistoryManager } from '../src/core/history.js?v=15';
-import { createBoardActions } from '../src/core/actions.js?v=15';
+import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js?v=16';
+import { HistoryManager } from '../src/core/history.js?v=16';
+import { createBoardActions } from '../src/core/actions.js?v=16';
 import {
   thinStrokePoints,
   hitTestStroke,
@@ -19,6 +19,7 @@ import {
 import {
   MAX_PAGES,
   PAGE_SPECS,
+  clampNotebookWheelPan,
   getAllPageRects,
   getNearestPageIndex,
   getPageIndexAtPoint,
@@ -28,14 +29,14 @@ import {
   pageMmToWorld,
   sanitizeBoardConfig,
   worldToPageMm,
-} from '../src/model/notebook.js?v=15';
+} from '../src/model/notebook.js?v=16';
 import {
   escapeLatexText,
   generateLatexDocument,
   sanitizeMathForLatex,
   stripLatexComments,
-} from '../src/export/latexExport.js?v=15';
-import { exportBoardPdf } from '../src/export/pdfExport.js?v=15';
+} from '../src/export/latexExport.js?v=16';
+import { exportBoardPdf } from '../src/export/pdfExport.js?v=16';
 import {
   encodeRemainingLength,
   buildPublishPacket,
@@ -404,6 +405,99 @@ export async function runTests() {
     const clean = sanitizeBoardConfig({ layout: 'bogus', pattern: 'lines', pageCount: 999 });
     assert(clean.layout === 'infinite' && clean.pattern === 'lines' && clean.pageCount === MAX_PAGES, 'config sanitized');
     assert(getPageRect('a4', NaN) === null && getPageRect('a4', Infinity) === null, 'non-finite pageIndex rejected');
+  });
+
+  await test('clampNotebookWheelPan enforces one-way soft bounds and suppresses horizontal drift', () => {
+    // Infinite mode returns null (lets wheel zoom normally)
+    assert(
+      clampNotebookWheelPan({
+        layout: 'infinite',
+        pageCount: 1,
+        vpX: 600,
+        vpY: 400,
+        scale: 1,
+        stageWidth: 1280,
+        stageHeight: 800,
+        dx: 0,
+        dy: -100,
+      }) === null,
+      'infinite returns null'
+    );
+
+    // A4 portrait at 100% on 1280x800: page fits horizontally, overflows vertically
+    // Scrolling down advances Y, suppresses small horizontal trackpad drift
+    const down = clampNotebookWheelPan({
+      layout: 'a4',
+      orientation: 'portrait',
+      pageCount: 2,
+      vpX: 640,
+      vpY: 72,
+      scale: 1,
+      stageWidth: 1280,
+      stageHeight: 800,
+      dx: -5,
+      dy: -100,
+    });
+    assert(down.dx === 0 && down.dy === -100, `expected dx=0 dy=-100, got ${down.dx},${down.dy}`);
+
+    // Scrolling up at top of Page 1 stops cleanly at topPad (72)
+    const atTop = clampNotebookWheelPan({
+      layout: 'a4',
+      orientation: 'portrait',
+      pageCount: 2,
+      vpX: 640,
+      vpY: 72,
+      scale: 1,
+      stageWidth: 1280,
+      stageHeight: 800,
+      dx: 0,
+      dy: 100,
+    });
+    assert(atTop.dy === 0, 'clamped at top of Page 1');
+
+    // One-way: if user manually panned off-page above Page 1 (vpY = 500), wheeling up does not snap, wheeling down moves back smoothly
+    const offPageUp = clampNotebookWheelPan({
+      layout: 'a4',
+      orientation: 'portrait',
+      pageCount: 2,
+      vpX: 640,
+      vpY: 500,
+      scale: 1,
+      stageWidth: 1280,
+      stageHeight: 800,
+      dx: 0,
+      dy: 100,
+    });
+    assert(offPageUp.dy === 0, 'does not push further off-page or snap');
+
+    const offPageReturn = clampNotebookWheelPan({
+      layout: 'a4',
+      orientation: 'portrait',
+      pageCount: 2,
+      vpX: 640,
+      vpY: 500,
+      scale: 1,
+      stageWidth: 1280,
+      stageHeight: 800,
+      dx: 0,
+      dy: -100,
+    });
+    assert(offPageReturn.dy === -100, 'smoothly scrolls back toward pages without snapping');
+
+    // Zoomed-in A4 (200% = 1588px > 1280px): horizontal panning works freely
+    const zoomedPanX = clampNotebookWheelPan({
+      layout: 'a4',
+      orientation: 'portrait',
+      pageCount: 1,
+      vpX: 640,
+      vpY: 72,
+      scale: 2,
+      stageWidth: 1280,
+      stageHeight: 800,
+      dx: -80,
+      dy: 0,
+    });
+    assert(zoomedPanX.dx === -80, 'horizontal pan works when zoomed wider than viewport');
   });
 
   await test('BoardState LWW config stays isolated from clearLocal and protects late joiners', () => {

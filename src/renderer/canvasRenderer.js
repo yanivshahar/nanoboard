@@ -7,7 +7,7 @@ import {
   getPageSpec,
   getVisiblePageIndices,
   isNotebookLayout,
-} from '../model/notebook.js?v=15';
+} from '../model/notebook.js?v=16';
 
 /**
  * High-DPI 2D canvas renderer optimized for older phones & desktop:

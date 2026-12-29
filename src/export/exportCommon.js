@@ -5,7 +5,7 @@ import {
   getAllPageRects,
   getPageSpec,
   isNotebookLayout,
-} from '../model/notebook.js?v=15';
+} from '../model/notebook.js?v=16';
 import { normalizeTheme, resolveColor, resolveStrokeWidth, resolveSurface } from '../model/palette.js?v=14';
 
 /**
@@ -264,5 +264,5 @@ export function downloadTextFile(filename, content, mime = 'text/plain;charset=u
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }

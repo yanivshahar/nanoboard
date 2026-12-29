@@ -3,7 +3,7 @@ import {
   getNearestPageIndex,
   getPageRect,
   isNotebookLayout,
-} from '../model/notebook.js?v=15';
+} from '../model/notebook.js?v=16';
 
 const ICONS = {
   prev: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>`,
@@ -163,6 +163,7 @@ export class PageBarUI {
     for (let i = 0; i < cfg.pageCount; i++) {
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.dataset.pageIndex = String(i);
       btn.className = `page-popover-item${i === this._currentPageIndex ? ' is-active' : ''}`;
       btn.innerHTML = `<span>Page ${i + 1}</span>${i === this._currentPageIndex ? '<span class="kbd-hint">Current</span>' : ''}`;
       btn.addEventListener('click', () => {
@@ -235,6 +236,25 @@ export class PageBarUI {
       this._prevBtn.disabled = this._currentPageIndex <= 0;
       this._nextBtn.disabled = this._currentPageIndex >= cfg.pageCount - 1;
       this._addBtn.disabled = cfg.pageCount >= MAX_PAGES;
+
+      // Update active page highlight in-place if popover is open (preserves scroll position)
+      if (this._popoverOpen) {
+        const items = this._popoverEl.querySelectorAll('.page-popover-item');
+        for (const el of items) {
+          const idx = Number(/** @type {HTMLElement} */ (el).dataset.pageIndex);
+          const isActive = idx === this._currentPageIndex;
+          el.classList.toggle('is-active', isActive);
+          const hint = el.querySelector('.kbd-hint');
+          if (isActive && !hint) {
+            const span = document.createElement('span');
+            span.className = 'kbd-hint';
+            span.textContent = 'Current';
+            el.appendChild(span);
+          } else if (!isActive && hint) {
+            hint.remove();
+          }
+        }
+      }
     }
 
     // Position screen-projected "+ Add page" ghost pill below the last page
@@ -247,7 +267,7 @@ export class PageBarUI {
     const pt = vp.worldToScreen(0, lastRect.bottom);
     const screenY = pt.y + 18;
     const topMin = vp.stageWidth <= 720 ? 54 : 62;
-    const bottomMax = vp.stageHeight - (vp.stageWidth <= 1180 ? 142 : 98);
+    const bottomMax = vp.stageHeight - (vp.stageWidth <= 1240 ? 142 : 98);
     const onScreen =
       pt.x >= -120 &&
       pt.x <= vp.stageWidth + 120 &&
