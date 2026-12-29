@@ -5,8 +5,52 @@
 
 /** @typedef {'ink' | 'blue' | 'red' | 'green' | 'amber' | 'purple'} PaletteKey */
 /** @typedef {'sm' | 'md' | 'lg'} StrokeSize */
-/** @typedef {'whiteboard' | 'blackboard'} ThemeMode */
+/** @typedef {'whiteboard' | 'yellow' | 'blackboard'} ThemeMode */
+/** @typedef {'blank' | 'dotted' | 'lines'} PaperPattern */
+/** @typedef {'infinite' | 'a4' | 'a5'} BoardLayout */
 /** @typedef {'math' | 'mixed'} LatexMode */
+
+/**
+ * Room-level document configuration (synced via LWW, separate from drawable BoardItems).
+ * `updatedAt === 0` denotes an unconfigured room default (always yields to any configured peer).
+ * @typedef {Object} BoardConfig
+ * @property {BoardLayout} layout
+ * @property {number} pageCount
+ * @property {PaperPattern} pattern
+ * @property {number} updatedAt
+ * @property {string} updatedBy
+ */
+
+/**
+ * Physical & world-space dimensions for a notebook paper format.
+ * @typedef {Object} PageSpec
+ * @property {'a4' | 'a5'} id
+ * @property {string} label
+ * @property {number} widthMm
+ * @property {number} heightMm
+ * @property {number} widthPx
+ * @property {number} heightPx
+ * @property {number} gapPx
+ * @property {number} dotSpacingPx
+ * @property {number} dotInsetPx
+ * @property {number} lineSpacingPx
+ * @property {number} topMarginPx
+ * @property {number} bottomMarginPx
+ * @property {number} marginRulePx
+ * @property {number} pxPerMm
+ */
+
+/**
+ * World-space bounding rectangle of a single notebook page.
+ * @typedef {Object} PageRect
+ * @property {number} index
+ * @property {number} x
+ * @property {number} y
+ * @property {number} width
+ * @property {number} height
+ * @property {number} right
+ * @property {number} bottom
+ */
 
 /**
  * @typedef {Object} BaseBoardItem
@@ -60,6 +104,7 @@
  * @property {HTMLElement | null} latexEl Closest `.latex-node` element if any
  * @property {string | null} latexId Item ID of `.latex-node` if any
  * @property {boolean} isResizeHandle Whether target is `.latex-resize-handle`
+ * @property {boolean} isWidthHandle Whether target is `.latex-width-handle`
  */
 
 /**

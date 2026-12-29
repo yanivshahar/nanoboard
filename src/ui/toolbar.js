@@ -1,18 +1,26 @@
-import { PALETTE_KEYS, PALETTE_LABELS, STROKE_SIZE_KEYS, resolveColor } from '../model/palette.js';
+import {
+  PALETTE_KEYS,
+  PALETTE_LABELS,
+  STROKE_SIZE_KEYS,
+  THEME_LABELS,
+  nextTheme,
+  resolveColor,
+} from '../model/palette.js';
 
 const TOOL_ICONS = {
-  pen: `<svg viewBox="0 0 24 24"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
-  eraser: `<svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>`,
-  latex: `<svg viewBox="0 0 24 24"><path d="M18 4H6l7 8-7 8h12"/></svg>`,
-  select: `<svg viewBox="0 0 24 24"><path d="m4 4 7 17 2.5-6.5L20 12Z"/></svg>`,
-  pan: `<svg viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>`,
-  undo: `<svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
-  redo: `<svg viewBox="0 0 24 24"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>`,
-  whiteboard: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
-  blackboard: `<svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
-  edit: `<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
-  copy: `<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
-  trash: `<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
+  pen: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
+  eraser: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>`,
+  latex: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 4H6l7 8-7 8h12"/></svg>`,
+  select: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 7 17 2.5-6.5L20 12Z"/></svg>`,
+  pan: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>`,
+  undo: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
+  redo: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>`,
+  whiteboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
+  yellow: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>`,
+  blackboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
+  edit: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+  copy: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
+  trash: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
 };
 
 const SIZE_DOT_PX = { sm: 4, md: 7, lg: 11 };
@@ -32,6 +40,7 @@ export class ToolbarUI {
    *   state: import('../core/state.js').BoardState,
    *   getTheme: () => import('../model/types.js').ThemeMode,
    *   onToggleTheme: () => void,
+   *   onResetView?: () => void,
    *   onEditSelected: () => void,
    *   onDuplicateSelected: () => void,
    *   onDeleteSelected: () => void,
@@ -146,16 +155,19 @@ export class ToolbarUI {
     this._themeBtn = document.createElement('button');
     this._themeBtn.type = 'button';
     this._themeBtn.className = 'icon-btn';
-    this._themeBtn.title = 'Toggle Whiteboard / Blackboard (B)';
-    this._themeBtn.setAttribute('aria-label', 'Toggle Whiteboard or Blackboard');
+    this._themeBtn.title = 'Cycle surface (B)';
+    this._themeBtn.setAttribute('aria-label', 'Cycle board surface');
     this._themeBtn.addEventListener('click', () => this.deps.onToggleTheme());
 
     this._zoomBtn = document.createElement('button');
     this._zoomBtn.type = 'button';
     this._zoomBtn.className = 'icon-btn zoom-btn';
-    this._zoomBtn.title = 'Reset view (0)';
-    this._zoomBtn.setAttribute('aria-label', 'Reset zoom to 100%');
-    this._zoomBtn.addEventListener('click', () => this.deps.viewport.reset());
+    this._zoomBtn.title = 'Reset / fit view (0)';
+    this._zoomBtn.setAttribute('aria-label', 'Reset or fit view');
+    this._zoomBtn.addEventListener('click', () => {
+      if (this.deps.onResetView) this.deps.onResetView();
+      else this.deps.viewport.reset();
+    });
 
     viewGroup.appendChild(this._themeBtn);
     viewGroup.appendChild(this._zoomBtn);
@@ -194,24 +206,32 @@ export class ToolbarUI {
     const theme = this.deps.getTheme();
 
     for (const [id, btn] of this._toolButtons.entries()) {
-      btn.classList.toggle('is-active', id === this.deps.tools.activeToolId);
+      const active = id === this.deps.tools.activeToolId;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
 
     for (const [key, btn] of this._colorButtons.entries()) {
+      const active = key === this.deps.tools.activeColor;
       btn.style.setProperty('--swatch-color', resolveColor(key, theme));
-      btn.classList.toggle('is-active', key === this.deps.tools.activeColor);
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
 
     for (const [size, btn] of this._sizeButtons.entries()) {
-      btn.classList.toggle('is-active', size === this.deps.tools.activeSize);
+      const active = size === this.deps.tools.activeSize;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
 
     this._undoBtn.disabled = !this.deps.history.canUndo();
     this._redoBtn.disabled = !this.deps.history.canRedo();
 
-    const isBlack = theme === 'blackboard';
-    this._themeBtn.innerHTML = isBlack ? TOOL_ICONS.whiteboard : TOOL_ICONS.blackboard;
-    this._themeBtn.title = isBlack ? 'Switch to Whiteboard (B)' : 'Switch to Blackboard (B)';
+    const upcoming = nextTheme(theme);
+    const label = `Surface: ${THEME_LABELS[theme]} — switch to ${THEME_LABELS[upcoming]}`;
+    this._themeBtn.innerHTML = TOOL_ICONS[theme] || TOOL_ICONS.whiteboard;
+    this._themeBtn.title = `${label} (B)`;
+    this._themeBtn.setAttribute('aria-label', label);
     this._syncZoom();
   }
 
@@ -257,6 +277,8 @@ export class ToolbarUI {
       sw.style.setProperty('--swatch-color', resolveColor(key, theme));
       sw.classList.toggle('is-active', item.color === key);
       sw.title = PALETTE_LABELS[key];
+      sw.setAttribute('aria-label', `Recolor ${PALETTE_LABELS[key]}`);
+      sw.setAttribute('aria-pressed', item.color === key ? 'true' : 'false');
       sw.addEventListener('click', () => this.deps.onRecolorSelected(key));
       swatches.appendChild(sw);
     }
@@ -267,6 +289,7 @@ export class ToolbarUI {
     dupBtn.type = 'button';
     dupBtn.className = 'icon-btn';
     dupBtn.title = 'Duplicate';
+    dupBtn.setAttribute('aria-label', 'Duplicate selected item');
     dupBtn.innerHTML = TOOL_ICONS.copy;
     dupBtn.addEventListener('click', () => this.deps.onDuplicateSelected());
     this.selectionBarEl.appendChild(dupBtn);
@@ -275,6 +298,7 @@ export class ToolbarUI {
     delBtn.type = 'button';
     delBtn.className = 'icon-btn danger';
     delBtn.title = 'Delete';
+    delBtn.setAttribute('aria-label', 'Delete selected item');
     delBtn.innerHTML = TOOL_ICONS.trash;
     delBtn.addEventListener('click', () => this.deps.onDeleteSelected());
     this.selectionBarEl.appendChild(delBtn);

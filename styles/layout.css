@@ -18,6 +18,12 @@ body {
   overscroll-behavior: none;
 }
 
+:root[data-layout="notebook"],
+:root[data-layout="notebook"] body,
+:root[data-layout="notebook"] #board-stage {
+  background: var(--desk-bg);
+}
+
 .hidden {
   display: none !important;
 }
@@ -87,6 +93,14 @@ body {
   z-index: var(--z-cursors);
 }
 
+#page-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: var(--z-page-affordance);
+}
+
 .ui-floating {
   position: fixed;
   z-index: var(--z-ui);
@@ -94,6 +108,7 @@ body {
 
 /* Top Room Bar */
 #room-bar {
+  z-index: var(--z-room-bar);
   top: calc(12px + var(--safe-top));
   left: calc(12px + var(--safe-left));
   right: calc(12px + var(--safe-right));
@@ -130,6 +145,17 @@ body {
 
 #toolbar::-webkit-scrollbar {
   display: none;
+}
+
+/* Floating Notebook Page Bar (visible only in A4/A5 mode) */
+#page-bar {
+  position: fixed;
+  z-index: var(--z-page-bar);
+  bottom: calc(14px + var(--safe-bottom));
+  left: calc(14px + var(--safe-left));
+  padding: 3px 6px;
+  gap: 2px;
+  height: 36px;
 }
 
 #selection-bar {
@@ -176,6 +202,7 @@ body {
   bottom: calc(82px + var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
@@ -184,10 +211,25 @@ body {
   pointer-events: none;
 }
 
+@media (max-width: 1180px) {
+  #page-bar {
+    bottom: calc(70px + var(--safe-bottom));
+  }
+
+  #github-link {
+    bottom: calc(70px + var(--safe-bottom));
+  }
+
+  :root[data-layout="notebook"] #toast-root {
+    bottom: calc(114px + var(--safe-bottom));
+  }
+}
+
 @media (max-width: 720px), (hover: none) {
   #toolbar,
   #selection-bar,
   #github-link,
+  #page-bar,
   .ui-pill {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -214,7 +256,16 @@ body {
     right: calc(10px + var(--safe-right));
   }
 
+  #page-bar {
+    bottom: calc(62px + var(--safe-bottom));
+    left: calc(10px + var(--safe-left));
+  }
+
   #selection-bar {
     top: calc(56px + var(--safe-top));
+  }
+
+  #toast-root {
+    bottom: calc(108px + var(--safe-bottom));
   }
 }

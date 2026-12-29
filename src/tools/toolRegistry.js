@@ -12,6 +12,12 @@ export class ToolRegistry {
    *   isModalOrEditorOpen: () => boolean,
    *   onOpenLatexNode: (id: string) => void,
    *   onToggleTheme: () => void,
+   *   onCyclePattern?: () => void,
+   *   onResetView?: () => void,
+   *   onPrevPage?: () => void,
+   *   onNextPage?: () => void,
+   *   onClosePopovers?: () => boolean,
+   *   onOpenShortcuts?: () => void,
    *   onDeleteSelected: () => void,
    *   onCursorMove: (wx: number, wy: number) => void,
    * }} deps
@@ -167,11 +173,24 @@ export class ToolRegistry {
 
     window.addEventListener('keydown', (e) => this._onKeyDown(e));
     window.addEventListener('keyup', (e) => this._onKeyUp(e));
+    window.addEventListener('blur', () => {
+      if (this._spaceDown || this._tempPanning) {
+        this._spaceDown = false;
+        this._tempPanning = false;
+        this._tempPanPointerId = null;
+        this._updateCursor();
+      }
+      this._pointers.clear();
+      this._isPinching = false;
+    });
   }
 
   /** @param {PointerEvent} e */
   _onPointerDown(e) {
     if (this.deps.isModalOrEditorOpen()) return;
+    if (e.target instanceof Element && e.target.closest('.canvas-add-page-btn')) return;
+    // Dismiss open popovers on canvas tap without drawing a stray dot
+    if (this.deps.onClosePopovers?.()) return;
 
     const rect = this.stageEl.getBoundingClientRect();
     const sx = e.clientX - rect.left;
@@ -391,7 +410,19 @@ export class ToolRegistry {
       return;
     }
 
-    if (mod) return;
+    if (e.key === 'PageUp' || (e.altKey && e.key === 'ArrowUp')) {
+      e.preventDefault();
+      this.deps.onPrevPage?.();
+      return;
+    }
+
+    if (e.key === 'PageDown' || (e.altKey && e.key === 'ArrowDown')) {
+      e.preventDefault();
+      this.deps.onNextPage?.();
+      return;
+    }
+
+    if (mod || e.altKey) return;
 
     if (key === 'p' || key === '1') this.setActiveTool('pen');
     else if (key === 'e' || key === '2') this.setActiveTool('eraser');
@@ -399,9 +430,16 @@ export class ToolRegistry {
     else if (key === 'v' || key === '4') this.setActiveTool('select');
     else if (key === 'h' || key === '5') this.setActiveTool('pan');
     else if (key === 'b') this.deps.onToggleTheme();
-    else if (key === '0') this.deps.viewport.reset();
-    else if (key === 'escape') this.setSelectedId(null);
-    else if (key === 'delete' || key === 'backspace') {
+    else if (key === 'g') this.deps.onCyclePattern?.();
+    else if (e.key === '?') this.deps.onOpenShortcuts?.();
+    else if (key === '0') {
+      if (this.deps.onResetView) this.deps.onResetView();
+      else this.deps.viewport.reset();
+    } else if (key === 'escape') {
+      if (!this.deps.onClosePopovers?.()) {
+        this.setSelectedId(null);
+      }
+    } else if (key === 'delete' || key === 'backspace') {
       if (this.selectedId) {
         e.preventDefault();
         this.deps.onDeleteSelected();

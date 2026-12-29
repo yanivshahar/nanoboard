@@ -28,7 +28,7 @@ export class SyncEngine {
     this.roomId = '';
     this.status = /** @type {'offline' | 'connecting' | 'online'} */ ('offline');
 
-    /** @type {Map<string, { clientId: string, name: string, color: string, peerIds: Set<string>, lastSeen: number }>} */
+    /** @type {Map<string, { clientId: string, name: string, color: string, peerIds: Set<string>, lastSeen: number, syncedTo: boolean }>} */
     this.peers = new Map();
 
     this._lastCursorSent = 0;
@@ -117,6 +117,15 @@ export class SyncEngine {
         items,
       });
     });
+
+    this.bus.on('config:change', ({ source, config }) => {
+      if (source !== 'local' || !config || !config.updatedAt) return;
+      this.transport.broadcast('sync', {
+        type: 'config',
+        clientId: this.clientId,
+        config,
+      });
+    });
   }
 
   _bindTransport() {
@@ -173,17 +182,32 @@ export class SyncEngine {
       return;
     }
 
-    const isNewPeer = Boolean(cid && !this.peers.has(cid));
-    if (cid) {
-      this._touchPeer(cid, data.name, data.color, peerId);
-    }
+    const peer = cid ? this._touchPeer(cid, data.name, data.color, peerId) : null;
 
-    if (data.type === 'hello' || (data.type === 'ping' && isNewPeer)) {
-      // Reply with full state snapshot (chunked) so late joiners or reconnected peers converge immediately
+    if (data.type === 'hello') {
+      // Reply with full state snapshot so late joiners or reconnected peers converge immediately
+      if (peer) peer.syncedTo = true;
       this._sendSnapshot(peerId);
+    } else if (data.type === 'ping') {
+      if (peer && !peer.syncedTo) {
+        peer.syncedTo = true;
+        this._sendSnapshot(peerId);
+      }
+    } else if (data.type === 'config') {
+      if (data.config && typeof data.config === 'object') {
+        this.state.applyRemoteConfig(data.config, 'remote');
+      }
     } else if (data.type === 'snapshot' || data.type === 'items') {
+      if (data.config && typeof data.config === 'object') {
+        this.state.applyRemoteConfig(data.config, 'remote');
+      }
       if (Array.isArray(data.items) && data.items.length > 0) {
         this.state.applyRemoteItems(data.items, 'remote');
+      }
+      // Bidirectional convergence: if we haven't shared our snapshot with this peer yet, send it now
+      if (data.type === 'snapshot' && peer && !peer.syncedTo) {
+        peer.syncedTo = true;
+        this._sendSnapshot(peerId);
       }
     }
   }
@@ -194,25 +218,32 @@ export class SyncEngine {
    */
   _sendSnapshot(peerId) {
     const all = this.state.getSnapshot();
+    const config = this.state.getConfigForSync();
     if (all.length === 0) {
-      this.transport.sendToPeer(peerId, 'sync', {
+      /** @type {Record<string, any>} */
+      const msg = {
         type: 'snapshot',
         clientId: this.clientId,
         name: this.clientName,
         color: this.clientColor,
         items: [],
-      });
+      };
+      if (config) msg.config = config;
+      this.transport.sendToPeer(peerId, 'sync', msg);
       return;
     }
     const CHUNK = 25;
     for (let i = 0; i < all.length; i += CHUNK) {
-      this.transport.sendToPeer(peerId, 'sync', {
+      /** @type {Record<string, any>} */
+      const msg = {
         type: 'snapshot',
         clientId: this.clientId,
         name: this.clientName,
         color: this.clientColor,
         items: all.slice(i, i + CHUNK),
-      });
+      };
+      if (i === 0 && config) msg.config = config;
+      this.transport.sendToPeer(peerId, 'sync', msg);
     }
   }
 
@@ -237,15 +268,17 @@ export class SyncEngine {
   }
 
   _touchPeer(clientId, name, color, peerId) {
-    const existing = this.peers.get(clientId);
+    let existing = this.peers.get(clientId);
     if (!existing) {
-      this.peers.set(clientId, {
+      existing = {
         clientId,
         name: name || 'Peer',
         color: color || '#2563eb',
         peerIds: new Set(peerId ? [peerId] : []),
         lastSeen: Date.now(),
-      });
+        syncedTo: false,
+      };
+      this.peers.set(clientId, existing);
       this._emitPeers();
     } else {
       existing.lastSeen = Date.now();
@@ -253,6 +286,7 @@ export class SyncEngine {
       if (color) existing.color = color;
       if (peerId) existing.peerIds.add(peerId);
     }
+    return existing;
   }
 
   _prunePeers() {

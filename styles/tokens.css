@@ -15,8 +15,11 @@
   --z-canvas: 1;
   --z-latex: 2;
   --z-cursors: 3;
+  --z-page-affordance: 10;
   --z-ui: 20;
-  --z-selection: 25;
+  --z-selection: 22;
+  --z-page-bar: 26;
+  --z-room-bar: 30;
   --z-editor: 40;
   --z-modal: 60;
   --z-toast: 80;
@@ -26,10 +29,11 @@
 
 :root[data-theme="whiteboard"] {
   --board-bg: #fafaf9;
+  --desk-bg: #e9e7e2;
   --board-grid: #d6d3d1;
   --ink-primary: #18181b;
   --ink-muted: #52525b;
-  --ink-subtle: #a1a1aa;
+  --ink-subtle: #71717a;
 
   --ui-surface: rgba(255, 255, 255, 0.88);
   --ui-surface-solid: #ffffff;
@@ -52,12 +56,42 @@
   --backdrop: rgba(15, 23, 42, 0.35);
 }
 
+:root[data-theme="yellow"] {
+  --board-bg: #faf2cf;
+  --desk-bg: #e5dab7;
+  --board-grid: #c5b482;
+  --ink-primary: #1c1917;
+  --ink-muted: #5c5346;
+  --ink-subtle: #746958;
+
+  --ui-surface: rgba(255, 252, 240, 0.9);
+  --ui-surface-solid: #fffcf0;
+  --ui-surface-hover: rgba(68, 52, 18, 0.07);
+  --ui-surface-active: rgba(29, 78, 216, 0.13);
+  --ui-border: rgba(92, 74, 34, 0.16);
+  --ui-shadow: 0 6px 24px rgba(68, 52, 18, 0.11), 0 1px 3px rgba(68, 52, 18, 0.07);
+
+  --accent: #1d4ed8;
+  --accent-contrast: #ffffff;
+  --danger: #b91c1c;
+  --danger-bg: rgba(185, 28, 28, 0.1);
+  --success: #147037;
+  --warning: #9a4708;
+
+  --input-bg: #f5edd0;
+  --chip-bg: #f3e9c8;
+  --chip-hover: #e9dcb2;
+  --selection-stroke: #1d4ed8;
+  --backdrop: rgba(41, 32, 14, 0.36);
+}
+
 :root[data-theme="blackboard"] {
   --board-bg: #14191f;
+  --desk-bg: #0b0e13;
   --board-grid: #2a3441;
   --ink-primary: #f4f4ef;
   --ink-muted: #a8b3c2;
-  --ink-subtle: #64748b;
+  --ink-subtle: #8494aa;
 
   --ui-surface: rgba(26, 33, 43, 0.9);
   --ui-surface-solid: #1e2631;

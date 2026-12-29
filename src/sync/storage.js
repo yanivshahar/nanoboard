@@ -1,15 +1,22 @@
+import { normalizeTheme } from '../model/palette.js';
+import {
+  isValidBoardConfig,
+  normalizePattern,
+  sanitizeBoardConfig,
+} from '../model/notebook.js';
+
 const ROOM_PREFIX = 'nanoboard:v1:room:';
 const THEME_KEY = 'nanoboard:v1:theme';
-const GRID_KEY = 'nanoboard:v1:grid';
+const PATTERN_KEY = 'nanoboard:v1:pattern';
+const LEGACY_GRID_KEY = 'nanoboard:v1:grid';
 
 /**
- * Load persisted theme preference ('whiteboard' | 'blackboard').
+ * Load persisted theme preference ('whiteboard' | 'yellow' | 'blackboard').
  * @returns {import('../model/types.js').ThemeMode}
  */
 export function loadTheme() {
   try {
-    const v = localStorage.getItem(THEME_KEY);
-    return v === 'blackboard' ? 'blackboard' : 'whiteboard';
+    return normalizeTheme(localStorage.getItem(THEME_KEY));
   } catch {
     return 'whiteboard';
   }
@@ -18,81 +25,106 @@ export function loadTheme() {
 /** @param {import('../model/types.js').ThemeMode} theme */
 export function saveTheme(theme) {
   try {
-    localStorage.setItem(THEME_KEY, theme);
+    localStorage.setItem(THEME_KEY, normalizeTheme(theme));
   } catch {
     // Ignore storage quota / private mode errors
   }
 }
 
-/** @returns {boolean} */
-export function loadShowGrid() {
+/**
+ * Load user's default paper pattern for unconfigured rooms ('blank' | 'dotted' | 'lines').
+ * Migrates seamlessly from legacy boolean `nanoboard:v1:grid` if no pattern key exists yet.
+ * @returns {import('../model/types.js').PaperPattern}
+ */
+export function loadDefaultPattern() {
   try {
-    const v = localStorage.getItem(GRID_KEY);
-    return v === null ? true : v === '1';
+    const v = localStorage.getItem(PATTERN_KEY);
+    if (v !== null) return normalizePattern(v);
+    const legacy = localStorage.getItem(LEGACY_GRID_KEY);
+    if (legacy === '0') return 'blank';
+    return 'dotted';
   } catch {
-    return true;
+    return 'dotted';
   }
 }
 
-/** @param {boolean} show */
-export function saveShowGrid(show) {
+/** @param {import('../model/types.js').PaperPattern} pattern */
+export function saveDefaultPattern(pattern) {
   try {
-    localStorage.setItem(GRID_KEY, show ? '1' : '0');
+    const normalized = normalizePattern(pattern);
+    localStorage.setItem(PATTERN_KEY, normalized);
+    localStorage.setItem(LEGACY_GRID_KEY, normalized === 'blank' ? '0' : '1');
   } catch {
     // Ignore
   }
 }
 
 /**
- * Load saved board items for a room from localStorage.
+ * Load saved board items and optional room configuration for a room from localStorage.
+ * Backward compatible with v1 snapshots that only store `{ items }`.
  * @param {string} roomId
- * @returns {import('../model/types.js').BoardItem[]}
+ * @returns {{ items: import('../model/types.js').BoardItem[], config: import('../model/types.js').BoardConfig | null }}
  */
 export function loadRoomSnapshot(roomId) {
   try {
     const raw = localStorage.getItem(ROOM_PREFIX + roomId);
-    if (!raw) return [];
+    if (!raw) return { items: [], config: null };
     const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.items)) return [];
-    return parsed.items.filter(isValidBoardItem);
+    if (!parsed || !Array.isArray(parsed.items)) return { items: [], config: null };
+    const items = parsed.items.filter(isValidBoardItem);
+    const config =
+      parsed.config && isValidBoardConfig(parsed.config)
+        ? sanitizeBoardConfig(parsed.config)
+        : null;
+    return { items, config };
   } catch {
-    return [];
+    return { items: [], config: null };
   }
 }
 
 /**
- * Persist room snapshot to localStorage (only active items + recent tombstones to keep storage compact).
+ * Persist room snapshot (active items + explicit room config) to localStorage.
  * @param {string} roomId
  * @param {import('../core/state.js').BoardState} state
  */
 export function saveRoomSnapshot(roomId, state) {
   try {
     const items = state.getAllActive();
-    localStorage.setItem(
-      ROOM_PREFIX + roomId,
-      JSON.stringify({
-        version: 1,
-        roomId,
-        savedAt: Date.now(),
-        items,
-      })
-    );
+    const config = state.getConfigForSync();
+    /** @type {Record<string, any>} */
+    const payload = {
+      version: 2,
+      roomId,
+      savedAt: Date.now(),
+      items,
+    };
+    if (config) {
+      payload.config = config;
+    }
+    localStorage.setItem(ROOM_PREFIX + roomId, JSON.stringify(payload));
   } catch {
     // Ignore storage quota errors
   }
 }
 
 /**
- * Export active board items as a downloadable `.nanoboard.json` file.
+ * Export active board items + room notebook config as a downloadable `.nanoboard.json` file.
+ * Forward-compatible with v1 clients (which read `parsed.items` and ignore `config`).
  * @param {string} roomId
  * @param {import('../core/state.js').BoardState} state
  */
 export function exportBoardJson(roomId, state) {
+  const cfg = state.getConfig();
   const payload = {
     app: 'nanoboard',
-    version: 1,
+    version: 2,
     roomId,
     exportedAt: new Date().toISOString(),
+    config: {
+      layout: cfg.layout,
+      pageCount: cfg.pageCount,
+      pattern: cfg.pattern,
+    },
     items: state.getAllActive(),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -107,9 +139,9 @@ export function exportBoardJson(roomId, state) {
 }
 
 /**
- * Parse and validate an imported `.nanoboard.json` file.
+ * Parse and validate an imported `.nanoboard.json` file (supports v1 and v2 formats).
  * @param {File} file
- * @returns {Promise<import('../model/types.js').BoardItem[]>}
+ * @returns {Promise<{ items: import('../model/types.js').BoardItem[], config: Pick<import('../model/types.js').BoardConfig, 'layout' | 'pageCount' | 'pattern'> | null }>}
  */
 export async function importBoardJson(file) {
   const text = await file.text();
@@ -118,11 +150,20 @@ export async function importBoardJson(file) {
   if (!Array.isArray(rawItems)) {
     throw new Error('Invalid nanoboard file: missing items array');
   }
-  const valid = rawItems.filter(isValidBoardItem).map((item) => ({
+  const items = rawItems.filter(isValidBoardItem).map((item) => ({
     ...item,
     deleted: false,
   }));
-  return valid;
+  let config = null;
+  if (parsed && !Array.isArray(parsed) && parsed.config && isValidBoardConfig(parsed.config)) {
+    const clean = sanitizeBoardConfig(parsed.config);
+    config = {
+      layout: clean.layout,
+      pageCount: clean.pageCount,
+      pattern: clean.pattern,
+    };
+  }
+  return { items, config };
 }
 
 /**

@@ -18,6 +18,85 @@ export function escapeHtml(str) {
 }
 
 /**
+ * Tokenize mixed text+math content into ordered text, inline-math ($...$), and display-math ($$...$$) segments.
+ * Handles escaped `\$` as a literal `$` inside text segments. Shared by KaTeX rendering and `.tex` export.
+ * @param {string} content
+ * @returns {Array<{ type: 'text' | 'inline' | 'display', value: string }>}
+ */
+export function tokenizeMixedLatex(content) {
+  const source = String(content ?? '');
+  /** @type {Array<{ type: 'text' | 'inline' | 'display', value: string }>} */
+  const tokens = [];
+  let i = 0;
+  const len = source.length;
+  let textBuf = '';
+
+  const flushText = () => {
+    if (!textBuf) return;
+    tokens.push({ type: 'text', value: textBuf });
+    textBuf = '';
+  };
+
+  while (i < len) {
+    if (source[i] === '\\' && source[i + 1] === '$') {
+      textBuf += '$';
+      i += 2;
+      continue;
+    }
+
+    if (source[i] === '$' && source[i + 1] === '$') {
+      let closeIdx = -1;
+      for (let j = i + 2; j < len - 1; j++) {
+        if (source[j] === '\\') {
+          j++;
+          continue;
+        }
+        if (source[j] === '$' && source[j + 1] === '$') {
+          closeIdx = j;
+          break;
+        }
+      }
+      if (closeIdx !== -1) {
+        flushText();
+        tokens.push({ type: 'display', value: source.slice(i + 2, closeIdx) });
+        i = closeIdx + 2;
+        continue;
+      }
+      // Unclosed $$ stays literal text rather than falling through to single-$ pairing
+      textBuf += '$$';
+      i += 2;
+      continue;
+    }
+
+    if (source[i] === '$') {
+      let closeIdx = -1;
+      for (let j = i + 1; j < len; j++) {
+        if (source[j] === '\\') {
+          j++;
+          continue;
+        }
+        if (source[j] === '$') {
+          closeIdx = j;
+          break;
+        }
+      }
+      if (closeIdx !== -1 && closeIdx > i + 1) {
+        flushText();
+        tokens.push({ type: 'inline', value: source.slice(i + 1, closeIdx) });
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    textBuf += source[i];
+    i++;
+  }
+
+  flushText();
+  return tokens;
+}
+
+/**
  * Render LaTeX content in either pure 'math' mode or 'mixed' text + $...$ / $$...$$ mode.
  * @param {{ renderToString: Function } | null} katex
  * @param {string} content
@@ -39,12 +118,13 @@ export function renderLatexContent(katex, content, mode = 'math') {
   if (mode === 'math') {
     let error = null;
     try {
-      katex.renderToString(source, {
+      const html = katex.renderToString(source, {
         displayMode: true,
         throwOnError: true,
         strict: false,
         trust: false,
       });
+      return { html, error: null };
     } catch (err) {
       error = err?.message || 'Invalid LaTeX syntax';
     }
@@ -57,71 +137,22 @@ export function renderLatexContent(katex, content, mode = 'math') {
     return { html, error };
   }
 
-  // Mixed mode: tokenize $$...$$, $...$, escaped \$, and plain text.
+  const tokens = tokenizeMixedLatex(source);
   const parts = [];
   let firstError = null;
-  let i = 0;
-  const len = source.length;
-  let textBuf = '';
 
-  const flushText = () => {
-    if (!textBuf) return;
-    parts.push(escapeHtml(textBuf).replace(/\r?\n/g, '<br>'));
-    textBuf = '';
-  };
-
-  while (i < len) {
-    if (source[i] === '\\' && source[i + 1] === '$') {
-      textBuf += '$';
-      i += 2;
-      continue;
+  for (const tok of tokens) {
+    if (tok.type === 'text') {
+      parts.push(escapeHtml(tok.value).replace(/\r?\n/g, '<br>'));
+    } else {
+      parts.push(
+        renderSegment(katex, tok.value, tok.type === 'display', (msg) => {
+          if (!firstError) firstError = msg;
+        })
+      );
     }
-
-    if (source[i] === '$' && source[i + 1] === '$') {
-      const closeIdx = source.indexOf('$$', i + 2);
-      if (closeIdx !== -1) {
-        flushText();
-        const expr = source.slice(i + 2, closeIdx);
-        parts.push(
-          renderSegment(katex, expr, true, (msg) => {
-            if (!firstError) firstError = msg;
-          })
-        );
-        i = closeIdx + 2;
-        continue;
-      }
-    }
-
-    if (source[i] === '$') {
-      let closeIdx = -1;
-      for (let j = i + 1; j < len; j++) {
-        if (source[j] === '\\' && source[j + 1] === '$') {
-          j++;
-          continue;
-        }
-        if (source[j] === '$') {
-          closeIdx = j;
-          break;
-        }
-      }
-      if (closeIdx !== -1 && closeIdx > i + 1) {
-        flushText();
-        const expr = source.slice(i + 1, closeIdx);
-        parts.push(
-          renderSegment(katex, expr, false, (msg) => {
-            if (!firstError) firstError = msg;
-          })
-        );
-        i = closeIdx + 1;
-        continue;
-      }
-    }
-
-    textBuf += source[i];
-    i++;
   }
 
-  flushText();
   return { html: parts.join(''), error: firstError };
 }
 
@@ -133,7 +164,7 @@ export function renderLatexContent(katex, content, mode = 'math') {
  */
 function renderSegment(katex, expr, displayMode, onError) {
   try {
-    katex.renderToString(expr, {
+    return katex.renderToString(expr, {
       displayMode,
       throwOnError: true,
       strict: false,

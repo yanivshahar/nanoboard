@@ -1,9 +1,19 @@
 import { cloneItem } from './state.js';
 import { makeId, round2 } from './id.js';
-import { translateStroke } from '../model/geometry.js';
+import { getStrokeBounds, translateStroke } from '../model/geometry.js';
+import {
+  MAX_PAGES,
+  MIN_PAGES,
+  getItemPageIndices,
+  getPageRect,
+  isNotebookLayout,
+  normalizeLayout,
+  normalizePattern,
+} from '../model/notebook.js';
 
 /**
- * Reusable, testable board item mutations (create/update LaTeX, delete, duplicate, recolor, clear, import).
+ * Reusable, testable board item & notebook document mutations
+ * (create/update LaTeX, delete, duplicate, recolor, clear, import, layout/pattern/pages).
  * Keeps `main.js` focused strictly on app bootstrap and wiring.
  *
  * @param {{
@@ -13,9 +23,28 @@ import { translateStroke } from '../model/geometry.js';
  *   getClientId: () => string,
  *   getSelectedId: () => string | null,
  *   setSelectedId: (id: string | null) => void,
+ *   getLatexBounds?: (id: string) => { minX: number, minY: number, maxX: number, maxY: number } | null,
  * }} deps
  */
 export function createBoardActions(deps) {
+  /**
+   * @param {import('../model/types.js').BoardItem} item
+   * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
+   */
+  function getItemBounds(item) {
+    if (!item || item.deleted) return null;
+    if (item.type === 'stroke') return getStrokeBounds(item);
+    if (item.type === 'latex') {
+      const live = deps.getLatexBounds?.(item.id);
+      if (live) return live;
+      const scale = item.scale || 1;
+      const estW = (item.mode === 'mixed' ? item.width || 240 : Math.max(48, item.content.length * 12)) * scale;
+      const estH = 36 * scale;
+      return { minX: item.x, minY: item.y, maxX: item.x + estW, maxY: item.y + estH };
+    }
+    return null;
+  }
+
   return {
     /**
      * Create or update a LaTeX node from the floating editor.
@@ -129,6 +158,108 @@ export function createBoardActions(deps) {
       const saved = deps.state.upsertManyLocal(items, deps.getClientId());
       deps.history.push(before, saved);
       return saved;
+    },
+
+    /**
+     * Switch board layout ('infinite' | 'a4' | 'a5') non-destructively.
+     * @param {import('../model/types.js').BoardLayout} layout
+     */
+    setLayout(layout) {
+      const normalized = normalizeLayout(layout);
+      const cur = deps.state.getConfig();
+      if (cur.layout === normalized && deps.state.hasExplicitConfig()) return cur;
+      return deps.state.updateConfigLocal({ layout: normalized }, deps.getClientId());
+    },
+
+    /**
+     * Set room paper pattern ('blank' | 'dotted' | 'lines').
+     * @param {import('../model/types.js').PaperPattern} pattern
+     */
+    setPattern(pattern) {
+      const normalized = normalizePattern(pattern);
+      const cur = deps.state.getConfig();
+      if (cur.pattern === normalized && deps.state.hasExplicitConfig()) return cur;
+      return deps.state.updateConfigLocal({ pattern: normalized }, deps.getClientId());
+    },
+
+    /**
+     * Append a new page in notebook mode (up to MAX_PAGES).
+     * @returns {{ config: import('../model/types.js').BoardConfig, addedIndex: number } | null}
+     */
+    addPage() {
+      const cur = deps.state.getConfig();
+      if (!isNotebookLayout(cur.layout)) return null;
+      if (cur.pageCount >= MAX_PAGES) return null;
+      const nextCount = cur.pageCount + 1;
+      const config = deps.state.updateConfigLocal({ pageCount: nextCount }, deps.getClientId());
+      return { config, addedIndex: nextCount - 1 };
+    },
+
+    /**
+     * Count active items strictly on the last notebook page (matching removeLastPage clear predicate).
+     * @returns {number}
+     */
+    getLastPageItemCount() {
+      const cur = deps.state.getConfig();
+      if (!isNotebookLayout(cur.layout) || cur.pageCount <= MIN_PAGES) return 0;
+      const lastIdx = cur.pageCount - 1;
+      let count = 0;
+      for (const item of deps.state.getAllActive()) {
+        const b = getItemBounds(item);
+        if (!b) continue;
+        const pages = getItemPageIndices(cur.layout, cur.pageCount, b);
+        if (pages.length === 1 && pages[0] === lastIdx) count++;
+      }
+      return count;
+    },
+
+    /**
+     * Remove the last notebook page (never drops below 1 page).
+     * Optionally soft-deletes items strictly belonging to that page with full Undo support.
+     * @param {{ clearItems?: boolean }} [opts]
+     */
+    removeLastPage(opts = {}) {
+      const cur = deps.state.getConfig();
+      if (!isNotebookLayout(cur.layout) || cur.pageCount <= MIN_PAGES) return null;
+      const lastIdx = cur.pageCount - 1;
+
+      if (opts.clearItems) {
+        const toDelete = [];
+        for (const item of deps.state.getAllActive()) {
+          const b = getItemBounds(item);
+          if (!b) continue;
+          const pages = getItemPageIndices(cur.layout, cur.pageCount, b);
+          if (pages.length === 1 && pages[0] === lastIdx) {
+            toDelete.push(item);
+          }
+        }
+        if (toDelete.length > 0) {
+          const before = toDelete.map(cloneItem);
+          const after = toDelete.map((item) => ({ ...cloneItem(item), deleted: true }));
+          const saved = deps.state.upsertManyLocal(after, deps.getClientId());
+          deps.history.push(before, saved.map(cloneItem));
+          if (toDelete.some((item) => item.id === deps.getSelectedId())) {
+            deps.setSelectedId(null);
+          }
+        }
+      }
+
+      return deps.state.updateConfigLocal({ pageCount: cur.pageCount - 1 }, deps.getClientId());
+    },
+
+    /**
+     * Frame a specific notebook page cleanly in the viewport.
+     * @param {number} pageIndex
+     * @param {{ preserveScale?: boolean }} [opts]
+     */
+    focusPage(pageIndex, opts = {}) {
+      const cur = deps.state.getConfig();
+      if (!isNotebookLayout(cur.layout)) return;
+      const clamped = Math.max(0, Math.min(cur.pageCount - 1, pageIndex));
+      const rect = getPageRect(cur.layout, clamped);
+      if (rect) {
+        deps.viewport.fitRect(rect, opts);
+      }
     },
   };
 }
