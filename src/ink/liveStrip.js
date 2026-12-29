@@ -1,6 +1,6 @@
-import { renderLatexContent } from '../model/latex.js?v=12';
+import { renderLatexContent } from '../model/latex.js?v=13';
 import { resolveColor } from '../model/palette.js';
-import { extractNeighborContext } from './mathAst.js?v=12';
+import { extractNeighborContext } from './mathAst.js?v=13';
 
 const BAR_ICONS = {
   undo: `<svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
@@ -120,8 +120,8 @@ export class MathInkStripUI {
     });
 
     const zoomCenter = (factor) => {
-      const cx = window.innerWidth * 0.5;
-      const cy = window.innerHeight * 0.5;
+      const cx = (this.deps.viewport.stageWidth || window.innerWidth) * 0.5;
+      const cy = (this.deps.viewport.stageHeight || window.innerHeight) * 0.5;
       this.deps.viewport.zoomAt(factor, cx, cy);
     };
     this._zoomPill.querySelector('#ink-zoom-out').addEventListener('click', () => zoomCenter(0.8));
@@ -197,7 +197,8 @@ export class MathInkStripUI {
   render() {
     const katex = this.deps.getKatex();
     const theme = this.deps.getTheme();
-    this._previewEl.style.color = resolveColor(this.deps.getColor(), theme);
+    const previewColor = this._appendContext?.color || this.deps.getColor();
+    this._previewEl.style.color = resolveColor(previewColor, theme);
 
     const isAppending = Boolean(this._appendContext);
     if (isAppending) {
@@ -297,7 +298,10 @@ export class MathInkStripUI {
 
     const topAlts = this._alternatives.slice(0, 3);
     const altsKey = `alts|${Boolean(katex)}|${this._selectedIdx}|${topAlts.map((a) => a.chipDisplay || a.display).join('||')}`;
-    if (altsKey === this._lastAltsKey) return;
+    if (altsKey === this._lastAltsKey) {
+      this._altsEl.classList.toggle('hidden', this._altsEl.childElementCount <= 1);
+      return;
+    }
     this._lastAltsKey = altsKey;
 
     this._altsEl.innerHTML = '';

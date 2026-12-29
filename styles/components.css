@@ -292,8 +292,8 @@
 
 #board-stage[data-tool="mathink"] .latex-node:hover,
 #board-stage[data-tool="latex"] .latex-node:hover {
-  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: color-mix(in srgb, var(--accent) 2.5%, transparent);
 }
 
 #board-stage[data-tool="pen"] .latex-node,
@@ -331,16 +331,15 @@
 }
 
 .latex-node.is-ink-dragging {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   border-style: dashed;
-  background: color-mix(in srgb, var(--accent) 9%, var(--ui-surface-solid));
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
   z-index: 4;
 }
 
 body.math-ink-dragging #board-stage,
 body.math-ink-dragging .latex-node {
-  cursor: grabbing !important;
+  cursor: move !important;
 }
 
 .latex-node.is-just-committed {

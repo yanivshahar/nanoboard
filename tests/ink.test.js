@@ -10,6 +10,7 @@ import {
   sanitizeLiveLatex,
   scoreLatexSyntax,
   filterValidAlternatives,
+  adaptRecognitionAlternatives,
   joinContinuationLatex,
   joinSpliceLatex,
   tokenizeLatexTopLevel,
@@ -212,6 +213,20 @@ test('scoreLatexSyntax demotes broken unary/script beams below valid math', () =
     isOk
   );
   assert.deepEqual(allBad, []);
+
+  // adaptRecognitionAlternatives handles append prefix + chunk-only chipDisplay + validation
+  const appendRes = adaptRecognitionAlternatives({
+    alternatives: [
+      { raw: '+\\mathbb', display: '+\\mathbb', commit: '+\\mathbb' },
+      { raw: '+2', display: '+ 2', commit: '+ 2' },
+    ],
+    appendPrefix: 'x + 1',
+    isValid: isOk,
+  });
+  assert.equal(appendRes.chunkDisplay, '+ 2');
+  assert.equal(appendRes.displayLatex, 'x + 1 + 2');
+  assert.equal(appendRes.alternatives.length, 1);
+  assert.equal(appendRes.alternatives[0].chipDisplay, '+ 2');
 });
 
 test('shouldAutoCommitNewStroke triggers on new line below but keeps integral limits/denominators', () => {
@@ -240,7 +255,7 @@ test('shouldAutoCommitNewStroke triggers on new line below but keeps integral li
 });
 
 test('computeCommittedPlacement matches drawn scale, handles flat symbols, and compensates padding', () => {
-  // Normal tall expression: drawn 80px tall vs natural 20px KaTeX -> scale ~4.0 (clamped) or 2.0
+  // Normal tall expression: drawn 48px tall vs natural 24px KaTeX -> scale 2.0
   const normal = computeCommittedPlacement({
     inkBounds: { minX: 100, minY: 200, maxX: 260, maxY: 248 },
     naturalSize: { contentWidth: 80, contentHeight: 24, nodeHeight: 36, padX: 10, padY: 6 },
@@ -258,6 +273,22 @@ test('computeCommittedPlacement matches drawn scale, handles flat symbols, and c
   });
   assert.equal(minus.scale, 2);
   assert.equal(minus.wx, 80);
+
+  // Wide single-line equation (`a + b + c = 0`, 50px tall x 240px wide, inkH < 0.28*inkW) must match height (~2.27), NOT shrink to flat-symbol width!
+  const wideEq = computeCommittedPlacement({
+    inkBounds: { minX: 100, minY: 200, maxX: 340, maxY: 250 },
+    naturalSize: { contentWidth: 160, contentHeight: 22, nodeHeight: 34, padX: 11.5, padY: 7.5 },
+    viewportScale: 1.0,
+  });
+  assert.ok(wideEq.scale > 2.0, `Expected wide equation to match drawn height (~2.27), got ${wideEq.scale}`);
+
+  // Large zoomed-out handwriting scales smoothly past old 4.0 ceiling (up to 8.0)
+  const bigZoomedOut = computeCommittedPlacement({
+    inkBounds: { minX: 0, minY: 0, maxX: 400, maxY: 132 },
+    naturalSize: { contentWidth: 80, contentHeight: 24, nodeHeight: 36, padX: 11.5, padY: 7.5 },
+    viewportScale: 0.4,
+  });
+  assert.equal(bigZoomedOut.scale, 5.5);
 });
 
 test('findContinuationTarget is append-only on right edge with strict non-oscillating hysteresis', () => {

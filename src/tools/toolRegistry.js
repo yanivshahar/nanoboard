@@ -11,6 +11,7 @@ export class ToolRegistry {
    *   history: import('../core/history.js').HistoryManager,
    *   isModalOrEditorOpen: () => boolean,
    *   hitTestLatex?: (wx: number, wy: number) => string | null,
+   *   isNearSelectedHandle?: (wx: number, wy: number) => boolean,
    *   onOpenLatexNode: (id: string) => void,
    *   onToggleTheme: () => void,
    *   onDeleteSelected: () => void,
@@ -174,6 +175,21 @@ export class ToolRegistry {
 
     window.addEventListener('keydown', (e) => this._onKeyDown(e));
     window.addEventListener('keyup', (e) => this._onKeyUp(e));
+    window.addEventListener('blur', () => this._onWindowBlur());
+  }
+
+  _onWindowBlur() {
+    if (this._primaryPointerId !== null) {
+      this.getActiveTool()?.onCancel?.();
+      this._primaryPointerId = null;
+    }
+    this._pointers.clear();
+    this._isPinching = false;
+    this._tempPanning = false;
+    this._tempPanPointerId = null;
+    this._spaceDown = false;
+    this._lastLatexTap = { id: null, time: 0, sx: 0, sy: 0 };
+    this._updateCursor();
   }
 
   /** @param {PointerEvent} e */
@@ -184,10 +200,19 @@ export class ToolRegistry {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
-    // Only track multi-touch pointers for pinch-zoom; mouse never pinches and clears any stale pointers
+    // Only track multi-touch pointers for pinch-zoom
     if (e.pointerType === 'touch') {
+      // Ignore stray palm touch while an active pen/mouse stroke is in flight
+      if (this._primaryPointerId !== null && this._pointers.size === 0) {
+        return;
+      }
       this._pointers.set(e.pointerId, { x: sx, y: sy });
     } else {
+      // Stylus / mouse takes priority over an accidental resting palm touch
+      if (this._primaryPointerId !== null && this._pointers.size > 0) {
+        this.getActiveTool()?.onCancel?.();
+        this._primaryPointerId = null;
+      }
       this._pointers.clear();
       this._isPinching = false;
     }
@@ -198,6 +223,7 @@ export class ToolRegistry {
         this.getActiveTool()?.onCancel?.();
         this._primaryPointerId = null;
       }
+      this._lastLatexTap = { id: null, time: 0, sx: 0, sy: 0 };
       this._tempPanning = false;
       this._isPinching = true;
       const pts = Array.from(this._pointers.values());
@@ -209,7 +235,7 @@ export class ToolRegistry {
       return;
     }
 
-    if (this._pointers.size > 2) return;
+    if (this._pointers.size > 2 || this._primaryPointerId !== null) return;
 
     // Middle mouse button or Space + left-drag => temporary pan
     if (e.button === 1 || (e.button === 0 && this._spaceDown)) {
@@ -227,11 +253,15 @@ export class ToolRegistry {
     const toolEv = this._makeToolEvent(e);
 
     // Unified double-tap / double-click on a LaTeX node opens editor directly across mouse,
-    // trackpad, touch, and stylus (needed because setPointerCapture retargets native dblclick)
+    // trackpad, touch, and stylus (needed because setPointerCapture retargets native dblclick).
+    // Never intercept grabs on or near a selected resize/width handle.
+    const nearSelectedHandle =
+      this.activeToolId === 'select' && Boolean(this.deps.isNearSelectedHandle?.(toolEv.wx, toolEv.wy));
     if (
       toolEv.latexId &&
       !toolEv.isResizeHandle &&
       !toolEv.isWidthHandle &&
+      !nearSelectedHandle &&
       this.activeToolId !== 'eraser' &&
       this.activeToolId !== 'latex'
     ) {
@@ -372,10 +402,16 @@ export class ToolRegistry {
   /** @param {MouseEvent} e */
   _onDoubleClick(e) {
     if (this.deps.isModalOrEditorOpen()) return;
-    if (this.activeToolId === 'eraser') return;
+    if (this.activeToolId === 'eraser' || this.activeToolId === 'latex') return;
     const rect = this.stageEl.getBoundingClientRect();
     const world = this.deps.viewport.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+    if (this.activeToolId === 'select' && this.deps.isNearSelectedHandle?.(world.x, world.y)) {
+      return;
+    }
     const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    if (target && (target.closest('.latex-resize-handle') || target.closest('.latex-width-handle'))) {
+      return;
+    }
     const latexEl = /** @type {HTMLElement | null} */ (target ? target.closest('.latex-node') : null);
     const latexId =
       (latexEl && latexEl.dataset.id) ||
@@ -392,15 +428,18 @@ export class ToolRegistry {
   /** @param {KeyboardEvent} e */
   _onKeyDown(e) {
     if (this.deps.isModalOrEditorOpen()) return;
-    const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) {
+    const activeEl = document.activeElement;
+    const tag = activeEl?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || activeEl?.isContentEditable) {
       return;
     }
+    const isInteractiveFocus = Boolean(activeEl && activeEl.closest('button, a, select, [role="button"]'));
 
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
 
     if (e.code === 'Space' && !e.repeat) {
+      if (isInteractiveFocus) return;
       e.preventDefault();
       this._spaceDown = true;
       this._updateCursor();
@@ -438,6 +477,7 @@ export class ToolRegistry {
     else if (key === 'b') this.deps.onToggleTheme();
     else if (key === '0') this.deps.viewport.reset();
     else if (key === 'enter') {
+      if (isInteractiveFocus) return;
       const active = /** @type {any} */ (this.getActiveTool());
       if (active?.hasActiveInk?.()) {
         e.preventDefault();

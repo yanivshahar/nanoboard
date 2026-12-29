@@ -4,14 +4,14 @@ import { BoardState } from './core/state.js';
 import { HistoryManager } from './core/history.js';
 import { createBoardActions } from './core/actions.js?v=7';
 import { CanvasRenderer } from './renderer/canvasRenderer.js?v=4';
-import { LatexOverlay } from './renderer/latexOverlay.js?v=11';
+import { LatexOverlay } from './renderer/latexOverlay.js?v=13';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js?v=11';
+import { ToolRegistry } from './tools/toolRegistry.js?v=13';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js?v=12';
+import { createMathInkTool } from './tools/mathInkTool.js?v=13';
 import { createEraserTool } from './tools/eraserTool.js';
 import { createLatexTool } from './tools/latexTool.js';
-import { createSelectTool } from './tools/selectTool.js';
+import { createSelectTool } from './tools/selectTool.js?v=13';
 import { createPanTool } from './tools/panTool.js';
 import { MqttRelayTransport } from './sync/mqttRelayTransport.js';
 import { BroadcastTransport } from './sync/broadcastTransport.js';
@@ -31,7 +31,7 @@ import {
 } from './sync/storage.js?v=7';
 import { ToolbarUI } from './ui/toolbar.js?v=4';
 import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=4';
-import { LatexEditorUI } from './ui/latexEditor.js';
+import { LatexEditorUI } from './ui/latexEditor.js?v=13';
 import { showToast } from './ui/toast.js';
 
 async function bootstrap() {
@@ -143,6 +143,10 @@ async function bootstrap() {
     history,
     isModalOrEditorOpen: () => latexEditor.isOpen() || Boolean(roomBar?.isModalOpen()),
     hitTestLatex: (wx, wy) => latexOverlay.hitTestLatex(wx, wy, 0),
+    isNearSelectedHandle: (wx, wy) => {
+      const selId = tools?.selectedId;
+      return selId ? Boolean(latexOverlay.getSelectedHandleHit(selId, wx, wy, viewport.scale)) : false;
+    },
     onOpenLatexNode: openExistingLatex,
     onToggleTheme: () => applyTheme(theme === 'whiteboard' ? 'blackboard' : 'whiteboard'),
     onDeleteSelected: () => actions.deleteSelected(),
@@ -164,6 +168,7 @@ async function bootstrap() {
   const mathInkTool = createMathInkTool({
     bus,
     state,
+    stageEl,
     stripRootEl: mathInkStripEl,
     viewport,
     renderer: canvasRenderer,

@@ -61,24 +61,23 @@ export function renderLatexContent(katex, content, mode = 'math') {
   }
 
   if (mode === 'math') {
-    let error = null;
     try {
-      katex.renderToString(source, {
+      const html = katex.renderToString(source, {
         displayMode: true,
         throwOnError: true,
         strict: false,
         trust: false,
       });
+      return { html, error: null };
     } catch (err) {
-      error = err?.message || 'Invalid LaTeX syntax';
+      const html = katex.renderToString(source, {
+        displayMode: true,
+        throwOnError: false,
+        strict: false,
+        trust: false,
+      });
+      return { html, error: err?.message || 'Invalid LaTeX syntax' };
     }
-    const html = katex.renderToString(source, {
-      displayMode: true,
-      throwOnError: false,
-      strict: false,
-      trust: false,
-    });
-    return { html, error };
   }
 
   // Mixed mode: tokenize $$...$$, $...$, escaped \$, and plain text.
@@ -157,7 +156,7 @@ export function renderLatexContent(katex, content, mode = 'math') {
  */
 function renderSegment(katex, expr, displayMode, onError) {
   try {
-    katex.renderToString(expr, {
+    return katex.renderToString(expr, {
       displayMode,
       throwOnError: true,
       strict: false,
@@ -165,11 +164,11 @@ function renderSegment(katex, expr, displayMode, onError) {
     });
   } catch (err) {
     onError(err?.message || 'Invalid LaTeX syntax');
+    return katex.renderToString(expr, {
+      displayMode,
+      throwOnError: false,
+      strict: false,
+      trust: false,
+    });
   }
-  return katex.renderToString(expr, {
-    displayMode,
-    throwOnError: false,
-    strict: false,
-    trust: false,
-  });
 }

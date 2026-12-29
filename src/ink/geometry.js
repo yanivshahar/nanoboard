@@ -114,7 +114,7 @@ export function estimateStrokeMetrics(strokes, viewportScale = 1) {
  *
  * Safeguards:
  * - Never auto-commits off a lone flat stroke (e.g. drawing a wide fraction bar `-` first).
- * - Relaxes vertical margin (`2.6h` below / `2.4h` above) when horizontally aligned with the
+ * - Relaxes vertical margin (`2.4h` below / `2.2h` above) when horizontally aligned with the
  *   expression so wide `\frac` numerators/denominators and `\lim_{x \to 0}` limits stay attached.
  *
  * @param {[number, number]} startPt
@@ -171,14 +171,14 @@ export function computeCommittedPlacement({
   inkBounds,
   naturalSize,
   viewportScale = 1,
-  minScale = 0.4,
-  maxScale = 4.0,
+  minScale = 0.2,
+  maxScale = 8.0,
 }) {
   const vScale = Math.max(0.15, viewportScale || 1);
   const inkW = Math.max(0, inkBounds.maxX - inkBounds.minX);
   const inkH = Math.max(0, inkBounds.maxY - inkBounds.minY);
-  const padX = naturalSize?.padX ?? 10;
-  const padY = naturalSize?.padY ?? 6;
+  const padX = naturalSize?.padX ?? 11.5;
+  const padY = naturalSize?.padY ?? 7.5;
   const contentW = Math.max(12, naturalSize?.contentWidth ?? 28);
   const contentH = Math.max(14, naturalSize?.contentHeight ?? 24);
   const nodeH = Math.max(contentH + padY * 2, naturalSize?.nodeHeight ?? contentH + padY * 2);
@@ -187,20 +187,22 @@ export function computeCommittedPlacement({
   if (inkH < 8 / vScale && inkW < 8 / vScale) {
     // Tiny stray mark/dot: default to comfortable zoom-matched size
     rawScale = 1 / vScale;
-  } else if (inkH < 0.28 * inkW) {
-    // Flat symbol (`-`, `=`, `\to`): match horizontal width instead of tiny height
-    rawScale = inkW / contentW;
   } else {
     const sH = inkH / contentH;
     const sW = inkW / contentW;
-    // Prevent skinny tall glitches (e.g. a lone tall `|`) from exploding horizontally
-    rawScale = Math.min(sH, 1.35 * sW);
+    if (inkH < 0.28 * inkW && sH < 0.35 * sW) {
+      // Genuinely flat symbol (`-`, `=`, `\to`, `\equiv`): match horizontal width instead of tiny height
+      rawScale = sW;
+    } else {
+      // Match drawn vertical height while guarding lone ultra-thin strokes (e.g. `|`) from exploding
+      rawScale = Math.min(sH, 1.8 * sW);
+    }
   }
 
   const clamped = Math.min(maxScale, Math.max(minScale, rawScale));
   const scale = round2(clamped);
 
-  // Align left ink edge (compensating for `.latex-node` left padding) and vertical midpoint
+  // Align left ink edge (compensating for `.latex-node` left padding/border) and vertical midpoint
   const inkCenterY = (inkBounds.minY + inkBounds.maxY) * 0.5;
   const wx = round2(inkBounds.minX - padX * scale);
   const wy = round2(inkCenterY - nodeH * 0.5 * scale);
@@ -212,7 +214,7 @@ export function computeCommittedPlacement({
  * Find an existing committed LaTeX node whose right edge a new idle stroke at `startPt`
  * should append to (chunk-scoped continuation — committed math stays solid & locked).
  *
- * Hysteresis invariant: continuation margins (`R <= 2.2h`, `V <= 0.55h`) are strictly tighter
+ * Hysteresis invariant: continuation margins (`R <= 2.4h`, `V <= 0.55h`) are strictly tighter
  * than `shouldAutoCommitNewStroke` (`R > 3.8h`, `V > 1.6h`) so an equation can never oscillate
  * between auto-committing and immediately re-attaching.
  *

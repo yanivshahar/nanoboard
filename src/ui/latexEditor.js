@@ -1,5 +1,5 @@
 import { PALETTE_KEYS, PALETTE_LABELS, resolveColor } from '../model/palette.js';
-import { renderLatexContent } from '../model/latex.js';
+import { renderLatexContent } from '../model/latex.js?v=13';
 
 /** Quick-insert math snippets for fast typing on mobile & PC. */
 const QUICK_SNIPPETS = [
@@ -42,6 +42,7 @@ export class LatexEditorUI {
    *     content: string,
    *     mode: import('../model/types.js').LatexMode,
    *     color: import('../model/types.js').PaletteKey,
+   *     scale?: number,
    *   }) => void,
    *   onDelete: (id: string) => void,
    * }} deps
@@ -96,6 +97,7 @@ export class LatexEditorUI {
       content: opts.content || '',
       mode: opts.mode === 'mixed' ? 'mixed' : 'math',
       color: opts.color || 'ink',
+      ...(Number.isFinite(opts.scale) && opts.scale > 0 ? { scale: opts.scale } : {}),
     };
 
     this._render();

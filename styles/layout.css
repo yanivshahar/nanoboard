@@ -49,6 +49,10 @@ body {
   cursor: grabbing;
 }
 
+#board-stage[data-cursor="move"] {
+  cursor: move;
+}
+
 #board-stage[data-cursor="default"] {
   cursor: default;
 }

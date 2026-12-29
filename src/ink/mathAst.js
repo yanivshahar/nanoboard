@@ -7,8 +7,6 @@
  * renders a clean live preview (with `\square` placeholders for open slots).
  */
 
-export { shouldAutoCommitNewStroke, detectScribbleErase } from './geometry.js?v=10';
-
 const TOKEN_RE = /\\(?:begin|end)\{[a-zA-Z*]+\}|\\([a-zA-Z]+|[^a-zA-Z\s])|(\S)/g;
 
 /** Known upright math function words that MathWriting's normalizedLabel spells without `\`. */
@@ -259,6 +257,45 @@ export function scoreLatexSyntax(rawLatex) {
 export function filterValidAlternatives(alternatives, isValid) {
   if (!Array.isArray(alternatives) || alternatives.length === 0) return [];
   return alternatives.filter((a) => Boolean(a && a.display && a.commit && isValid(a.display) && isValid(a.commit)));
+}
+
+/**
+ * Validate and adapt raw worker alternatives for either standalone drawing or right-edge
+ * continuation (`appendPrefix`), guaranteeing both chunk chips and full expressions parse cleanly.
+ *
+ * @param {{
+ *   alternatives: Array<{ raw: string, display: string, commit: string, logProb?: number }>,
+ *   appendPrefix?: string | null,
+ *   isValid: (latex: string) => boolean,
+ * }} params
+ * @returns {{
+ *   chunkDisplay: string,
+ *   displayLatex: string,
+ *   commitLatex: string,
+ *   alternatives: Array<{ raw: string, chipDisplay: string, display: string, commit: string, logProb?: number }>,
+ * }}
+ */
+export function adaptRecognitionAlternatives({ alternatives, appendPrefix = null, isValid }) {
+  const validChunks = filterValidAlternatives(alternatives || [], isValid);
+  const adapted = appendPrefix
+    ? validChunks
+        .map((a) => ({
+          raw: a.raw,
+          chipDisplay: a.display,
+          display: joinContinuationLatex(appendPrefix, a.display),
+          commit: joinContinuationLatex(appendPrefix, a.commit),
+          logProb: a.logProb,
+        }))
+        .filter((a) => isValid(a.display) && isValid(a.commit))
+    : validChunks.map((a) => ({ ...a, chipDisplay: a.display }));
+
+  const top = adapted[0] || null;
+  return {
+    chunkDisplay: top ? top.chipDisplay : '',
+    displayLatex: top ? top.display : '',
+    commitLatex: top ? top.commit : '',
+    alternatives: adapted,
+  };
 }
 
 /**

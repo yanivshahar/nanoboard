@@ -1,5 +1,5 @@
 import { resolveColor } from '../model/palette.js';
-import { renderLatexContent } from '../model/latex.js';
+import { renderLatexContent } from '../model/latex.js?v=13';
 
 /**
  * Synchronized DOM overlay for crisp, zoom-independent KaTeX math & text+math nodes.
@@ -109,6 +109,8 @@ export class LatexOverlay {
       if (!activeIds.has(id)) {
         entry.el.remove();
         this.nodes.delete(id);
+        if (this._continuingId === id) this._continuingId = null;
+        if (this._draggingId === id) this._draggingId = null;
       }
     }
   }
@@ -159,7 +161,7 @@ export class LatexOverlay {
     const entry = this.nodes.get(id);
     if (!entry) return;
     const scale = nodeScale ?? this.deps.state.get(id)?.scale ?? 1;
-    const inv = Math.min(2.5, Math.max(0.35, 1 / (scale * this.deps.viewport.scale)));
+    const inv = Math.min(6, Math.max(0.2, 1 / (scale * this.deps.viewport.scale)));
     entry.el.style.setProperty('--inv-scale', String(Math.round(inv * 1000) / 1000));
   }
 
@@ -364,8 +366,8 @@ export class LatexOverlay {
       contentWidth,
       contentHeight,
       nodeHeight,
-      padX: 10,
-      padY: 6,
+      padX: 11.5,
+      padY: 7.5,
     };
   }
 
