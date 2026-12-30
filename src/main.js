@@ -93,6 +93,10 @@ async function bootstrap() {
   let currentRoomId = '';
   let userMovedCameraInRoom = false;
   let lastKnownLayout = state.getConfig().layout;
+  let tools = null;
+  let toolbar = null;
+  let roomBar = null;
+  let pageBar = null;
 
   function syncMetaThemeColor() {
     const surface = resolveSurface(theme);
@@ -153,10 +157,6 @@ async function bootstrap() {
   const history = new HistoryManager(state, getClientId, bus);
 
   // 3. Renderers & reusable board actions
-  let tools = null;
-  let toolbar = null;
-  let roomBar = null;
-  let pageBar = null;
   const getSelectedId = () => (tools ? tools.selectedId : null);
   const setSelectedId = (id) => tools?.setSelectedId(id);
 
