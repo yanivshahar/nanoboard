@@ -43,7 +43,7 @@ export function createSelectTool(deps) {
     latexOverlay: deps.latexOverlay,
     getClientId: deps.getClientId,
     getViewportScale: deps.getScale,
-    onCommitMove: (before, after) => deps.history.push([before], [after]),
+    onCommitMove: (before, after) => deps.history.push([before], [after], { positionOnly: true }),
     visualFeedback: false,
   });
 

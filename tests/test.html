@@ -18,7 +18,7 @@
   <p id="summary">Running…</p>
   <ul id="list"></ul>
   <script type="module">
-    import { runTests } from './core.test.js?v=24';
+    import { runTests } from './core.test.js?v=27';
     const results = await runTests();
     const passed = results.filter((r) => r.pass).length;
     document.getElementById('summary').textContent = `${passed} / ${results.length} tests passed`;

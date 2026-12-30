@@ -1,7 +1,7 @@
 import { createEventBus } from '../src/core/eventBus.js';
 import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js?v=17';
 import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js?v=17';
-import { HistoryManager } from '../src/core/history.js?v=17';
+import { HistoryManager } from '../src/core/history.js?v=27';
 import { createBoardActions } from '../src/core/actions.js?v=19';
 import {
   thinStrokePoints,
@@ -156,6 +156,23 @@ export async function runTests() {
     // Newer timestamp wins
     state.applyRemoteItems([{ ...base, content: 'newer', updatedAt: 1005, updatedBy: 'client-a' }]);
     assert(state.get('item-1').content === 'newer', 'newer timestamp wins');
+  });
+
+  await test('Undo and redo of a move preserve edits during and after dragging', () => {
+    const state = new BoardState();
+    const history = new HistoryManager(state, () => 'me');
+    const start = state.upsertLocal({ id: 'eq', type: 'latex', x: 1, y: 2, content: 'x', color: 'ink' }, 'me');
+    const end = state.upsertLocal({ ...start, x: 11, y: 12, content: 'x+5' }, 'me');
+    history.push([start], [end], { positionOnly: true });
+    state.applyRemoteItems([{ ...end, color: 'red', scale: 2, updatedBy: 'peer', updatedAt: end.updatedAt + 1 }]);
+    history.undo();
+    const back = state.get('eq');
+    assert(back.x === 1 && back.y === 2 && back.content === 'x+5', 'only the move is undone');
+    assert(back.color === 'red' && back.scale === 2, 'peer styling is kept');
+    state.applyRemoteItems([{ ...back, content: 'x+6', updatedBy: 'peer', updatedAt: back.updatedAt + 1 }]);
+    history.redo();
+    const forward = state.get('eq');
+    assert(forward.x === 11 && forward.y === 12 && forward.content === 'x+6', 'redo only moves');
   });
 
   await test('HistoryManager per-user undo/redo preserves collaborators edits', () => {

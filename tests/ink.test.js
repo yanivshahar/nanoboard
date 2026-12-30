@@ -418,7 +418,46 @@ test('matrix sizing is paired, local to each matrix and identical on preview and
   assert.equal(sanitizeLiveLatex(m), m);
 });
 
-test('tool exit shares pending inference, redo clears restored ink, and room changes cancel placement', async (t) => {
+test('validation stops after three usable results and checks each string once', () => {
+  const alternatives = ['1', '2', '3', '4', '5', '6'].map(display => ({ display, commit: display }));
+  for (const appendPrefix of [null, 'x']) {
+    const calls = [];
+    const res = adaptRecognitionAlternatives({ alternatives, appendPrefix, isValid(s) {
+      calls.push(s);
+      return true;
+    } });
+    assert.deepEqual(res.alternatives.map(a => a.chipDisplay), ['1', '2', '3']);
+    assert.equal(calls.length, appendPrefix ? 6 : 3);
+  }
+  alternatives[1].commit = 'invalid';
+  const calls = [];
+  const res = adaptRecognitionAlternatives({ alternatives, appendPrefix: 'x', isValid(s) {
+    calls.push(s);
+    return s !== 'invalid' && s !== 'x 3';
+  } });
+  assert.deepEqual(res.alternatives.map(a => a.chipDisplay), ['1', '4', '5']);
+  assert.equal(new Set(calls).size, calls.length);
+  assert.ok(!calls.includes('6'));
+});
+
+test('only pointer down needs the shared equation hit test', async (t) => {
+  const { ToolRegistry } = await import('../src/tools/toolRegistry.js');
+  const calls = [];
+  if (!globalThis.Element) {
+    globalThis.Element = class {};
+    t.after(() => { delete globalThis.Element; });
+  }
+  const registry = {
+    stageEl: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+    deps: { viewport: { screenToWorld: (x, y) => ({ x, y }) }, hitTestLatex: (x, y) => calls.push([x, y]) },
+  };
+  for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+    ToolRegistry.prototype._makeToolEvent.call(registry, { type, clientX: 10, clientY: 20 });
+  }
+  assert.deepEqual(calls, [[10, 20]]);
+});
+
+async function inkHarness(t) {
   const { createMathInkTool } = await import('../src/tools/mathInkTool.js');
   const { createEventBus } = await import('../src/core/eventBus.js');
   const { BoardState } = await import('../src/core/state.js');
@@ -438,6 +477,7 @@ test('tool exit shares pending inference, redo clears restored ink, and room cha
   let reply;
   const { Worker, document } = globalThis;
   t.after(() => {
+    tool.resetForRoom();
     if (Worker) globalThis.Worker = Worker;
     else delete globalThis.Worker;
     if (document) globalThis.document = document;
@@ -448,20 +488,20 @@ test('tool exit shares pending inference, redo clears restored ink, and room cha
     addEventListener(type, cb) { if (type === 'message') reply = cb; }
     postMessage(job) { if (job.type === 'recognize') jobs.push(job); }
   };
-  let ghost, resets = 0;
+  let ghost, resets = 0, editor;
+  const { createBoardActions } = await import('../src/core/actions.js');
+  const actions = createBoardActions({ state, history, getClientId: () => 'me' });
+  const candidates = [];
   const tool = createMathInkTool({
     bus, state, viewport: { scale: 1 }, stripRootEl: el,
     renderer: { setLocalInkDraft: (items) => { ghost = items; } },
-    latexOverlay: { getAllLatexBounds: () => [], setContinuationId: noop,
+    latexOverlay: { getAllLatexBounds: () => candidates, setContinuationId: noop,
       measureNaturalSize: () => ({ w: 20, h: 20 }), flashCommitted: noop },
     getClientId: () => 'me', getColor: () => 'black', getSize: () => 2,
     getTheme: () => 'light', getKatex: noop, onToast: noop, onLatexDraft: noop,
     onResetView: () => resets++, onUndoBoard: () => history.undo(),
-    onCommitLatex(payload) {
-      const saved = state.upsertManyLocal([{ ...payload, type: 'latex', id: 'eq' }], 'me');
-      history.push([null], saved);
-      return saved[0];
-    },
+    onCommitLatex: actions.commitLatex,
+    onOpenLatexEditor(payload, save) { editor = { payload, save }; },
   });
   function draw() {
     tool.onPointerDown({ sx: 0, sy: 0, wx: 0, wy: 0, pressure: 1, originalEvent: { pointerType: 'mouse' } });
@@ -474,15 +514,22 @@ test('tool exit shares pending inference, redo clears restored ink, and room cha
     await new Promise(resolve => setImmediate(resolve));
   }
   tool.onActivate();
+  return { bus, state, history, tool, buttons, jobs, candidates, draw, finish,
+    get editor() { return editor; }, get ghost() { return ghost; }, get resets() { return resets; } };
+}
+
+test('tool exit shares pending inference, redo clears restored ink, and room changes cancel placement', async (t) => {
+  const h = await inkHarness(t);
+  const { bus, state, history, tool, buttons, jobs, draw, finish } = h;
   buttons.get('#ink-zoom-reset')();
-  assert.equal(resets, 1);
+  assert.equal(h.resets, 1);
   draw();
   tool.onDeactivate('pen');
   bus.emit('tool:change', { toolId: 'pen' });
   assert.equal(jobs.length, 1);
   await finish('x');
-  assert.equal(state.get('eq').content, 'x');
-  assert.equal(ghost, null);
+  assert.equal(state.getAllActive().at(-1).content, 'x');
+  assert.equal(h.ghost, null);
 
   tool.onActivate();
   draw();
@@ -490,9 +537,9 @@ test('tool exit shares pending inference, redo clears restored ink, and room cha
   await finish('y');
   assert.equal(await placing, true);
   assert.equal(tool.undoLastInkStroke(), true);
-  assert.equal(ghost.length, 1);
+  assert.equal(h.ghost.length, 1);
   assert.equal(history.redo(), true);
-  assert.equal(ghost, null);
+  assert.equal(h.ghost, null);
   assert.equal(await tool.commitCurrent(), false);
   assert.equal(history.undoStack.length, 2);
 
@@ -506,7 +553,7 @@ test('tool exit shares pending inference, redo clears restored ink, and room cha
   assert.equal(history.undoStack.length, 2);
   assert.equal(jobs.at(-1).strokes.length, 2);
   await finish('ab');
-  assert.equal(state.get('eq').content, 'ab');
+  assert.equal(state.getAllActive().at(-1).content, 'ab');
   assert.equal(history.undoStack.length, 3);
 
   tool.onActivate();
@@ -517,4 +564,67 @@ test('tool exit shares pending inference, redo clears restored ink, and room cha
   tool.resetForRoom();
   await finish('z');
   assert.equal(history.undoStack.length, 3);
+});
+
+function addTarget(h, mode = 'math') {
+  const item = h.state.upsertLocal({ id: 'target', type: 'latex', x: -80, y: -20,
+    mode, content: mode === 'mixed' ? 'My notes' : 'x', scale: 1, color: 'ink' }, 'me');
+  h.candidates.push({ id: item.id, item, bounds: { minX: -80, maxX: 0, minY: -20, maxY: 20 } });
+  return item;
+}
+
+test('Edit waits for recognition, preserves ink on cancel and saves against the current equation', async t => {
+  const h = await inkHarness(t);
+  const item = addTarget(h);
+  h.draw();
+  const edit = h.buttons.get('#ink-edit');
+  edit();
+  assert.equal(h.editor, undefined);
+  await h.finish('+5');
+  assert.equal(h.editor.payload.id, null);
+  assert.equal(h.editor.payload.content, 'x +5');
+  assert.equal(h.tool.hasActiveInk(), true);
+  // Closing without saving leaves both the ink and original item intact.
+  edit();
+  assert.equal(h.jobs.length, 1);
+  assert.equal(h.state.get(item.id).content, 'x');
+  h.state.applyRemoteItems([{ ...item, x: 444, scale: 2, color: 'red', updatedAt: item.updatedAt + 1 }]);
+  h.editor.save({ ...h.editor.payload, content: 'x+6' });
+  const saved = h.state.get(item.id);
+  assert.deepEqual([saved.content, saved.x, saved.scale, saved.color], ['x+6', 444, 2, 'red']);
+  assert.equal(h.ghost, null);
+});
+
+test('failed recognition cannot open a blank editor over an append target', async t => {
+  const h = await inkHarness(t);
+  const item = addTarget(h);
+  h.draw();
+  h.buttons.get('#ink-edit')();
+  await h.finish('');
+  assert.equal(h.editor, undefined);
+  assert.equal(h.tool.hasActiveInk(), true);
+  assert.equal(h.state.get(item.id).content, 'x');
+});
+
+test('ink beside a text note creates a separate equation', async t => {
+  const h = await inkHarness(t);
+  const note = addTarget(h, 'mixed');
+  h.draw();
+  const pending = h.tool.commitCurrent();
+  await h.finish('+5');
+  assert.ok(await pending);
+  assert.equal(h.state.getAllActive().length, 2);
+  assert.deepEqual(h.state.get(note.id), note);
+});
+
+test('appending preserves a peer move, resize and recolor during recognition', async t => {
+  const h = await inkHarness(t);
+  const item = addTarget(h);
+  h.draw();
+  const pending = h.tool.commitCurrent();
+  h.state.applyRemoteItems([{ ...item, x: 444, y: 90, scale: 2, color: 'red', updatedAt: item.updatedAt + 1 }]);
+  await h.finish('+5');
+  assert.ok(await pending);
+  const saved = h.state.get(item.id);
+  assert.deepEqual([saved.content, saved.x, saved.y, saved.scale, saved.color], ['x +5', 444, 90, 2, 'red']);
 });

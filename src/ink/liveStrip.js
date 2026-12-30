@@ -1,6 +1,6 @@
 import { renderLatexContent } from '../model/latex.js?v=19';
 import { resolveColor } from '../model/palette.js?v=14';
-import { extractNeighborContext } from './mathAst.js?v=26';
+import { extractNeighborContext } from './mathAst.js?v=27';
 
 const BAR_ICONS = {
   undo: `<svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,

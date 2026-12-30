@@ -273,7 +273,11 @@ export function scoreLatexSyntax(rawLatex) {
  */
 export function filterValidAlternatives(alternatives, isValid) {
   if (!Array.isArray(alternatives) || alternatives.length === 0) return [];
-  return alternatives.filter((a) => Boolean(a && a.display && a.commit && isValid(a.display) && isValid(a.commit)));
+  return alternatives.filter((a) => validPair(a, isValid));
+}
+
+function validPair(a, check) {
+  return a?.display && a.commit && check(a.display) && (a.display === a.commit || check(a.commit));
 }
 
 /**
@@ -293,18 +297,23 @@ export function filterValidAlternatives(alternatives, isValid) {
  * }}
  */
 export function adaptRecognitionAlternatives({ alternatives, appendPrefix = null, isValid }) {
-  const validChunks = filterValidAlternatives(alternatives || [], isValid);
-  const adapted = appendPrefix
-    ? validChunks
-        .map((a) => ({
-          raw: a.raw,
-          chipDisplay: a.display,
-          display: joinContinuationLatex(appendPrefix, a.display),
-          commit: joinContinuationLatex(appendPrefix, a.commit),
-          logProb: a.logProb,
-        }))
-        .filter((a) => isValid(a.display) && isValid(a.commit))
-    : validChunks.map((a) => ({ ...a, chipDisplay: a.display }));
+  const checked = new Map();
+  const check = (s) => {
+    if (!checked.has(s)) checked.set(s, isValid(s));
+    return checked.get(s);
+  };
+  const adapted = [];
+  for (const a of alternatives || []) {
+    if (!validPair(a, check)) continue;
+    const next = { ...a, chipDisplay: a.display };
+    if (appendPrefix) {
+      next.display = joinContinuationLatex(appendPrefix, a.display);
+      next.commit = joinContinuationLatex(appendPrefix, a.commit);
+      if (!validPair(next, check)) continue;
+    }
+    adapted.push(next);
+    if (adapted.length === 3) break;
+  }
 
   const top = adapted[0] || null;
   return {

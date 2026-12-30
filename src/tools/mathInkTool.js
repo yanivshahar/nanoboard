@@ -1,5 +1,5 @@
-import { MathInkRecognizer } from '../ink/recognizer.js?v=26';
-import { MathInkStripUI } from '../ink/liveStrip.js?v=26';
+import { MathInkRecognizer } from '../ink/recognizer.js?v=27';
+import { MathInkStripUI } from '../ink/liveStrip.js?v=27';
 import {
   computeStrokesBounds,
   computeCommittedPlacement,
@@ -7,7 +7,7 @@ import {
   findContinuationTarget,
   shouldAutoCommitNewStroke,
 } from '../ink/geometry.js?v=13';
-import { adaptRecognitionAlternatives } from '../ink/mathAst.js?v=26';
+import { adaptRecognitionAlternatives } from '../ink/mathAst.js?v=27';
 import { isValidKatex } from '../model/latex.js?v=19';
 import { createNodeDragController } from './nodeDrag.js?v=19';
 import { makeId, round2 } from '../core/id.js';
@@ -44,17 +44,17 @@ const TOUCH_HINT_KEY = 'nanoboard.mathink.hintShown';
  *   onAutoCommitChange?: (enabled: boolean) => void,
  *   onResetView: () => void,
  *   onUndoBoard: () => boolean,
- *   onPushHistory?: (before: Array<import('../model/types.js').BoardItem | null>, after: Array<import('../model/types.js').BoardItem | null>) => void,
+ *   onCommitMove?: (before: import('../model/types.js').LatexItem, after: import('../model/types.js').LatexItem) => void,
  *   onCommitLatex: (payload: {
  *     id: string | null,
  *     wx?: number,
  *     wy?: number,
  *     content: string,
- *     mode: 'math',
+ *     mode: import('../model/types.js').LatexMode,
  *     color: import('../model/types.js').PaletteKey,
  *     scale?: number,
  *   }) => import('../model/types.js').LatexItem | null,
- *   onOpenLatexEditor: (payload: { id: string | null, wx: number, wy: number, content: string, mode: 'math', color: import('../model/types.js').PaletteKey, scale?: number }) => void,
+ *   onOpenLatexEditor: (...args: Parameters<import('../ui/latexEditor.js').LatexEditorUI['open']>) => void,
  *   onLatexDraft: (draft: { wx: number, wy: number, latex: string, color: string, scale?: number } | null) => void,
  *   onToast: (msg: string) => void,
  * }} deps
@@ -64,9 +64,6 @@ export function createMathInkTool(deps) {
    * @typedef {{
    *   targetId: string,
    *   prefix: string,
-   *   expectedContent: string,
-   *   anchor: { x: number, y: number, scale: number },
-   *   color: import('../model/types.js').PaletteKey,
    * }} AppendTarget
    */
 
@@ -164,7 +161,7 @@ export function createMathInkTool(deps) {
       isLocalBoardOp = false;
     },
     onCommitMove: (before, after) => {
-      deps.onPushHistory?.([before], [after]);
+      deps.onCommitMove?.(before, after);
       if (lastCommit) {
         // Clear quick-fix ref when the moved box IS lastCommit (prevents stale-bounds teleport)
         if (lastCommit.id === after.id) {
@@ -215,7 +212,7 @@ export function createMathInkTool(deps) {
       canUncommit: false,
       hasQuickFix: false,
       appendContext: mode.append
-        ? { prefix: mode.append.prefix, chunkDisplay: currentChunkDisplay, color: mode.append.color }
+        ? { prefix: mode.append.prefix, chunkDisplay: currentChunkDisplay, color: appendItem(mode.append)?.color }
         : null,
       recognizing: needsRecognize,
       displayLatex: currentDisplayLatex,
@@ -234,23 +231,30 @@ export function createMathInkTool(deps) {
     });
   }
 
+  function appendItem(append) {
+    const item = append && deps.state.get(append.targetId);
+    return item && !item.deleted && item.type === 'latex' && item.mode !== 'mixed' &&
+      item.content === append.prefix ? item : null;
+  }
+
+  // Read position and style at the time of each preview, edit or commit.
+  function draftPlacement(content, bounds) {
+    const append = mode.kind === 'drawing' && mode.append;
+    if (!append) return { id: null, ...computePlacementForLatex(content, bounds), color: deps.getColor() };
+    const item = appendItem(append);
+    return item && { id: item.id, wx: item.x, wy: item.y, scale: item.scale || 1, color: item.color };
+  }
+
   function broadcastLiveDraft() {
     const bounds = computeStrokesBounds(sessionStrokes.map((s) => s.rawPoints));
     if (!bounds || !currentDisplayLatex) {
       deps.onLatexDraft(null);
       return;
     }
-    const placement =
-      mode.kind === 'drawing' && mode.append
-        ? { wx: mode.append.anchor.x, wy: mode.append.anchor.y, scale: mode.append.anchor.scale }
-        : computePlacementForLatex(currentDisplayLatex, bounds);
-    deps.onLatexDraft({
-      wx: placement.wx,
-      wy: placement.wy,
-      scale: placement.scale,
-      latex: currentDisplayLatex,
-      color: mode.kind === 'drawing' && mode.append ? mode.append.color : deps.getColor(),
-    });
+    const placement = draftPlacement(currentDisplayLatex, bounds);
+    if (!placement) return deps.onLatexDraft(null);
+    const { wx, wy, scale, color } = placement;
+    deps.onLatexDraft({ wx, wy, scale, color, latex: currentDisplayLatex });
   }
 
   // --- Recognition ---
@@ -335,6 +339,15 @@ export function createMathInkTool(deps) {
 
   // --- Commit, Quick-Fix Swap, Clear, & Honest Option-B Undo ---
 
+  function saveEquation(payload) {
+    isLocalBoardOp = true;
+    try {
+      return deps.onCommitLatex(payload);
+    } finally {
+      isLocalBoardOp = false;
+    }
+  }
+
   function persistCurrentSession(opts = {}) {
     const content = (currentCommitLatex || currentDisplayLatex).trim();
     const rawStrokes = sessionStrokes.map((s) => s.rawPoints.map(([x, y]) => [x, y]));
@@ -342,33 +355,15 @@ export function createMathInkTool(deps) {
     if (!content || !inkBounds || !isValidKatex(deps.getKatex(), content)) return null;
 
     const append = mode.kind === 'drawing' ? mode.append : null;
-    const targetId = append ? append.targetId : null;
-    if (targetId) {
-      const existing = deps.state.get(targetId);
-      if (!existing || existing.deleted) return null;
-    }
-    const placement = append
-      ? { wx: append.anchor.x, wy: append.anchor.y, scale: append.anchor.scale }
-      : computePlacementForLatex(content, inkBounds);
-
-    const color = append ? append.color : deps.getColor();
+    const placement = draftPlacement(content, inkBounds);
+    if (!placement) return null;
     const savedDisplay = currentDisplayLatex || content;
     const savedChunkDisplay = currentChunkDisplay || savedDisplay;
     const savedAlts = currentAlternatives.map((a) => ({ ...a }));
     const savedSelectedIdx = currentSelectedIdx;
     const savedActive = opts.keepActiveStroke ? activeStroke : null;
 
-    isLocalBoardOp = true;
-    const saved = deps.onCommitLatex({
-      id: targetId,
-      wx: placement.wx,
-      wy: placement.wy,
-      content,
-      mode: 'math',
-      color,
-      scale: placement.scale,
-    });
-    isLocalBoardOp = false;
+    const saved = saveEquation({ ...placement, content, mode: 'math' });
 
     if (!saved) return null;
 
@@ -385,7 +380,7 @@ export function createMathInkTool(deps) {
       alternatives: savedAlts,
       selectedIdx: savedSelectedIdx,
       bounds: inkBounds,
-      append: append ? { ...append, anchor: { ...append.anchor } } : null,
+      append,
       canUncommitToInk: true,
       showQuickFix: Boolean(opts.showQuickFix),
     };
@@ -393,7 +388,7 @@ export function createMathInkTool(deps) {
     return saved;
   }
 
-  async function commitCurrent() {
+  async function commitCurrent({ edit = false } = {}) {
     if (committingInFlight || sessionStrokes.length === 0) return false;
     const gen = sessionGen;
     if (needsRecognize) {
@@ -404,6 +399,7 @@ export function createMathInkTool(deps) {
     }
     // Pan keeps the strip visible and the draft live.
     if ((!isActiveTool && strip.isVisible()) || activeStroke) return false;
+    if (edit && isActiveTool) return editRecognizedDraft(gen);
     const saved = persistCurrentSession({ showQuickFix: isActiveTool });
     if (!isActiveTool) {
       lastCommit = null;
@@ -430,8 +426,7 @@ export function createMathInkTool(deps) {
       ? { wx: item.x, wy: item.y, scale: item.scale || 1 }
       : computePlacementForLatex(alt.commit, lc.bounds);
 
-    isLocalBoardOp = true;
-    const saved = deps.onCommitLatex({
+    const saved = saveEquation({
       id: lc.id,
       wx: placement.wx,
       wy: placement.wy,
@@ -440,8 +435,6 @@ export function createMathInkTool(deps) {
       color: item.color || deps.getColor(),
       scale: placement.scale,
     });
-    isLocalBoardOp = false;
-
     if (saved) {
       lc.content = saved.content;
       lc.displayLatex = alt.display;
@@ -474,9 +467,7 @@ export function createMathInkTool(deps) {
     if (lastCleared) {
       const restored = lastCleared;
       lastCleared = null;
-      const appendValid =
-        restored.append &&
-        deps.state.get(restored.append.targetId)?.content === restored.append.expectedContent;
+      const appendValid = appendItem(restored.append);
       sessionStrokes = restored.strokes;
       mode = { kind: 'drawing', append: appendValid ? restored.append : null };
       syncOverlay();
@@ -497,11 +488,8 @@ export function createMathInkTool(deps) {
         return false;
       }
 
-      const appendValid =
-        lc.append &&
-        deps.state.get(lc.append.targetId) &&
-        !deps.state.get(lc.append.targetId).deleted;
-      const strokeColor = appendValid ? lc.append.color : deps.getColor();
+      const appendValid = appendItem(lc.append);
+      const strokeColor = appendValid?.color || deps.getColor();
 
       restoredCommit = lc;
       sessionStrokes = lc.strokes.map((pts) => makeDrawStroke(pts, strokeColor));
@@ -586,25 +574,32 @@ export function createMathInkTool(deps) {
       return;
     }
 
+    return commitCurrent({ edit: true });
+  }
+
+  function editRecognizedDraft(gen) {
     const content = (currentCommitLatex || currentDisplayLatex).trim();
     const bounds = computeStrokesBounds(sessionStrokes.map((s) => s.rawPoints));
-    if (!bounds) return;
-    const append = mode.kind === 'drawing' ? mode.append : null;
-    const targetId = append ? append.targetId : null;
-    const placement = append
-      ? { wx: append.anchor.x, wy: append.anchor.y, scale: append.anchor.scale }
-      : computePlacementForLatex(content || 'x', bounds);
-    const color = append ? append.color : deps.getColor();
-    clearSession(false);
-    deps.onOpenLatexEditor({
-      id: targetId,
-      wx: placement.wx,
-      wy: placement.wy,
-      scale: placement.scale,
-      content,
-      mode: 'math',
-      color,
+    if (!content || !bounds) {
+      deps.onToast("Couldn't recognize valid math — keep drawing or clear");
+      return false;
+    }
+    const initial = draftPlacement(content, bounds);
+    if (!initial) return false;
+
+    // Edit a draft, never the original item directly. Cancel or blank input keeps the ink.
+    deps.onOpenLatexEditor({ ...initial, id: null, content, mode: 'math' }, (edited) => {
+      if (sessionGen !== gen) {
+        deps.onToast('Equation changed while editing. Please review the ink.');
+        return;
+      }
+      const latest = initial.id ? draftPlacement(content, bounds) : initial;
+      if (!latest) return;
+      const color = edited.color === initial.color ? latest.color : edited.color;
+      const saved = saveEquation({ ...latest, content: edited.content, mode: edited.mode, color });
+      if (saved) clearSession(false);
     });
+    return true;
   }
 
   function resetForRoom() {
@@ -661,16 +656,10 @@ export function createMathInkTool(deps) {
       if (stroke.appendTarget) {
         const item = deps.state.get(stroke.appendTarget.id);
         stroke.appendTarget = null;
-        if (item && !item.deleted && item.type === 'latex') {
+        if (item && !item.deleted && item.type === 'latex' && item.mode !== 'mixed') {
           mode = {
             kind: 'drawing',
-            append: {
-              targetId: item.id,
-              prefix: item.content,
-              expectedContent: item.content,
-              anchor: { x: item.x, y: item.y, scale: item.scale || 1 },
-              color: item.color || deps.getColor(),
-            },
+            append: { targetId: item.id, prefix: item.content },
           };
           stroke.activatedAppend = true;
           syncOverlay();
@@ -777,7 +766,7 @@ export function createMathInkTool(deps) {
       }
 
       if (mode.kind === 'drawing' && mode.append && it.id === mode.append.targetId) {
-        if (it.deleted || it.content !== mode.append.expectedContent) {
+        if (!appendItem(mode.append)) {
           mode = { kind: 'drawing', append: null };
           syncOverlay();
           if (sessionStrokes.length > 0) {
@@ -785,8 +774,10 @@ export function createMathInkTool(deps) {
             scheduleRecognition();
             if (!strip.isVisible()) void commitCurrent();
           }
-          shouldRefresh = true;
+        } else if (sessionStrokes.length) {
+          broadcastLiveDraft();
         }
+        shouldRefresh = true;
       }
     }
 
@@ -858,7 +849,7 @@ export function createMathInkTool(deps) {
         const excludeId = startsNewLine && mode.kind === 'drawing' ? mode.append?.targetId : null;
         const candidates = deps.latexOverlay
           .getAllLatexBounds()
-          .filter((c) => c.id !== excludeId)
+          .filter((c) => c.id !== excludeId && c.item.mode !== 'mixed')
           .map((c) => ({
             id: c.id,
             bounds: c.bounds,

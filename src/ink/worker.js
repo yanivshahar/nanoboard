@@ -6,7 +6,7 @@
 import { strokesToFeatures } from './features.js';
 import { parseNbinBundle, runInference } from './runtime.js';
 import { ctcPrefixBeamSearch, decodeTokenIds } from './decoder.js';
-import { sanitizeLiveLatex, scoreLatexSyntax } from './mathAst.js?v=26';
+import { sanitizeLiveLatex, scoreLatexSyntax } from './mathAst.js?v=27';
 import { orderStrokesSpatially } from './geometry.js?v=13';
 
 /** @type {ReturnType<typeof parseNbinBundle> | null} */

@@ -153,7 +153,7 @@ export class ToolRegistry {
     const isWidthHandle = Boolean(target && target.closest('.latex-width-handle'));
     const latexId =
       (latexEl && latexEl.dataset.id) ||
-      this.deps.hitTestLatex?.(world.x, world.y) ||
+      (e.type === 'pointerdown' && this.deps.hitTestLatex?.(world.x, world.y)) ||
       null;
     return {
       originalEvent: e,

@@ -1161,12 +1161,13 @@ body.math-ink-dragging .latex-node {
   right: 0;
   margin-inline: auto;
   width: min(640px, calc(100vw - 20px - var(--safe-left) - var(--safe-right)));
-  pointer-events: auto;
+  pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
 }
 
 .ink-bar-row {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1339,6 +1340,8 @@ body.math-ink-dragging .latex-node {
 }
 
 .ink-alts-strip {
+  width: fit-content;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1354,6 +1357,7 @@ body.math-ink-dragging .latex-node {
 }
 
 .ink-alt-pill {
+  pointer-events: auto;
   padding: 6px 14px;
   min-height: 40px;
   border-radius: var(--radius-pill);

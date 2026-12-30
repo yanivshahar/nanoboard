@@ -86,9 +86,12 @@ export class LatexEditorUI {
    *   content: string,
    *   mode: import('../model/types.js').LatexMode,
    *   color: import('../model/types.js').PaletteKey,
+   *   scale?: number,
    * }} opts
+   * @param {typeof this.deps.onCommit} [onSave] Optional handler for an uncommitted ink draft.
    */
-  open(opts) {
+  open(opts, onSave = this.deps.onCommit) {
+    this._onSave = onSave;
     this._open = true;
     this._session = {
       id: opts.id || null,
@@ -124,6 +127,7 @@ export class LatexEditorUI {
     if (!this._open) return;
     this._open = false;
     this._session = null;
+    this._onSave = null;
     this._previewRaf = 0;
     document.removeEventListener('pointerdown', this._onOutsidePointerDown, true);
     this.rootEl.classList.add('hidden');
@@ -134,10 +138,11 @@ export class LatexEditorUI {
     if (!this._open || !this._session) return;
     const content = (this._textarea?.value ?? this._session.content).trim();
     const payload = { ...this._session, content };
+    const save = this._onSave;
     this.close();
 
     if (content) {
-      this.deps.onCommit(payload);
+      save(payload);
     } else if (payload.id) {
       this.deps.onDelete(payload.id);
     }

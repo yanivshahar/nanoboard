@@ -1,7 +1,7 @@
 import { createEventBus } from './core/eventBus.js';
 import { Viewport } from './core/viewport.js?v=17';
 import { BoardState } from './core/state.js?v=17';
-import { HistoryManager } from './core/history.js?v=17';
+import { HistoryManager } from './core/history.js?v=27';
 import { createBoardActions } from './core/actions.js?v=19';
 import {
   THEME_LABELS,
@@ -18,12 +18,12 @@ import {
 import { CanvasRenderer } from './renderer/canvasRenderer.js?v=19';
 import { LatexOverlay } from './renderer/latexOverlay.js?v=19';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js?v=19';
+import { ToolRegistry } from './tools/toolRegistry.js?v=27';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js?v=26';
+import { createMathInkTool } from './tools/mathInkTool.js?v=27';
 import { createEraserTool } from './tools/eraserTool.js?v=17';
 import { createLatexTool } from './tools/latexTool.js';
-import { createSelectTool } from './tools/selectTool.js?v=19';
+import { createSelectTool } from './tools/selectTool.js?v=27';
 import { createPanTool } from './tools/panTool.js';
 import { MqttRelayTransport } from './sync/mqttRelayTransport.js';
 import { BroadcastTransport } from './sync/broadcastTransport.js';
@@ -53,7 +53,7 @@ import { exportBoardPdf } from './export/pdfExport.js?v=19';
 import { ToolbarUI } from './ui/toolbar.js?v=24';
 import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=24';
 import { PageBarUI } from './ui/pageBar.js?v=17';
-import { LatexEditorUI } from './ui/latexEditor.js?v=19';
+import { LatexEditorUI } from './ui/latexEditor.js?v=27';
 import { showToast } from './ui/toast.js';
 
 const PATTERN_LABELS = {
@@ -381,9 +381,9 @@ async function bootstrap() {
     autoCommit: loadMathInkAutoCommit(),
     onAutoCommitChange: (enabled) => saveMathInkAutoCommit(enabled),
     onUndoBoard: () => history.undo(),
-    onPushHistory: (before, after) => history.push(before, after),
+    onCommitMove: (before, after) => history.push([before], [after], { positionOnly: true }),
     onCommitLatex: (payload) => actions.commitLatex(payload),
-    onOpenLatexEditor: (payload) => latexEditor.open(payload),
+    onOpenLatexEditor: (payload, onSave) => latexEditor.open(payload, onSave),
     onLatexDraft: (draft) => syncEngine.sendLatexDraft(draft),
     onToast: (msg) => showToast(msg),
   });
