@@ -1104,7 +1104,18 @@ body.math-ink-dragging .latex-node {
   }
 
   .room-chip {
-    max-width: 150px;
+    max-width: 132px;
+  }
+
+  #room-bar .ui-pill {
+    gap: 3px;
+    padding: 4px 7px;
+  }
+
+  #room-bar .icon-btn {
+    min-width: 28px;
+    width: 28px;
+    padding: 0;
   }
 
   .icon-btn {
