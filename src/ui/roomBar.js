@@ -613,8 +613,7 @@ export class RoomBarUI {
       <div class="modal-card">
         <h2 id="about-title">About nanoboard</h2>
         <p>A lightweight math whiteboard and blackboard for phones and computers. Share a room link to draw together, write equations by hand, or type LaTeX and see it rendered live.</p>
-        <p><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">View on GitHub</a>
-          &middot; <a href="${REPO_URL}/commits/" target="_blank" rel="noopener noreferrer">Recent commits</a></p>
+        <p><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">View on GitHub</a></p>
         <div class="modal-actions">
           <button type="button" class="btn-primary">Close</button>
         </div>
