@@ -18,9 +18,9 @@ import {
 import { CanvasRenderer } from './renderer/canvasRenderer.js?v=19';
 import { LatexOverlay } from './renderer/latexOverlay.js?v=19';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js?v=27';
+import { ToolRegistry } from './tools/toolRegistry.js?v=28';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js?v=27';
+import { createMathInkTool } from './tools/mathInkTool.js?v=28';
 import { createEraserTool } from './tools/eraserTool.js?v=17';
 import { createLatexTool } from './tools/latexTool.js';
 import { createSelectTool } from './tools/selectTool.js?v=27';
@@ -53,7 +53,7 @@ import { exportBoardPdf } from './export/pdfExport.js?v=19';
 import { ToolbarUI } from './ui/toolbar.js?v=24';
 import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=24';
 import { PageBarUI } from './ui/pageBar.js?v=17';
-import { LatexEditorUI } from './ui/latexEditor.js?v=27';
+import { LatexEditorUI } from './ui/latexEditor.js?v=28';
 import { showToast } from './ui/toast.js';
 
 const PATTERN_LABELS = {

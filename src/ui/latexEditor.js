@@ -37,8 +37,8 @@ export class LatexEditorUI {
    *   getKatex: () => any,
    *   onCommit: (payload: {
    *     id: string | null,
-   *     wx: number,
-   *     wy: number,
+   *     wx?: number,
+   *     wy?: number,
    *     content: string,
    *     mode: import('../model/types.js').LatexMode,
    *     color: import('../model/types.js').PaletteKey,
@@ -137,7 +137,9 @@ export class LatexEditorUI {
   commit() {
     if (!this._open || !this._session) return;
     const content = (this._textarea?.value ?? this._session.content).trim();
-    const payload = { ...this._session, content };
+    // For existing equations the opening coordinates only position the editor.
+    const { id, mode, color } = this._session;
+    const payload = id ? { id, mode, color, content } : { ...this._session, content };
     const save = this._onSave;
     this.close();
 

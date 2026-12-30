@@ -628,3 +628,68 @@ test('appending preserves a peer move, resize and recolor during recognition', a
   const saved = h.state.get(item.id);
   assert.deepEqual([saved.content, saved.x, saved.y, saved.scale, saved.color], ['x +5', 444, 90, 2, 'red']);
 });
+
+test('Undo after an editor save cannot restore the previous equation as ink', async t => {
+  const h = await inkHarness(t);
+  h.draw();
+  const placed = h.tool.commitCurrent();
+  await h.finish('x');
+  assert.ok(await placed);
+  h.draw();
+  h.buttons.get('#ink-edit')();
+  await h.finish('y');
+  h.editor.save({ ...h.editor.payload, content: 'Y' });
+  assert.equal(h.tool.undoLastInkStroke(), false);
+  assert.ok(h.history.undo());
+  assert.equal(h.ghost, null);
+  assert.equal(await h.tool.commitCurrent(), false);
+  assert.deepEqual(h.state.getAllActive().map(item => item.content), ['x']);
+});
+
+test('editing an existing equation keeps a concurrent move and resize', async t => {
+  const h = await inkHarness(t);
+  const { LatexEditorUI } = await import('../src/ui/latexEditor.js');
+  const { createBoardActions } = await import('../src/core/actions.js');
+  const actions = createBoardActions({ state: h.state, history: h.history, getClientId: () => 'me' });
+  const item = addTarget(h);
+  const session = { id: item.id, wx: item.x, wy: item.y, scale: 1, content: 'x', mode: 'math', color: 'ink' };
+  h.state.applyRemoteItems([{ ...item, x: 400, y: 500, scale: 2, updatedAt: item.updatedAt + 1, updatedBy: 'peer' }]);
+  LatexEditorUI.prototype.commit.call({
+    _open: true, _session: session, _textarea: { value: 'x+5' }, _onSave: actions.commitLatex, close() {},
+  });
+  const saved = h.state.get(item.id);
+  assert.deepEqual([saved.content, saved.x, saved.y, saved.scale], ['x+5', 400, 500, 2]);
+});
+
+test('double-tap cleanup removes only a dot made by the first tap', async t => {
+  const h = await inkHarness(t);
+  function tap(x, latexId) {
+    h.tool.onPointerDown({ sx: x, sy: 20, wx: x, wy: 20, pressure: 1, latexId, originalEvent: { pointerType: 'pen' } });
+    h.tool.onPointerUp();
+  }
+  h.draw();
+  tap(25);
+  const decimal = h.ghost[1].id;
+  await new Promise(resolve => setTimeout(resolve, 130));
+  await h.finish('3.');
+  tap(500, 'distant');
+  assert.equal(h.ghost.length, 2);
+  h.tool.cancelTapDot();
+  assert.equal(h.ghost[1]?.id, decimal);
+  tap(30, 'nearby');
+  assert.equal(h.ghost.length, 3);
+  h.tool.cancelTapDot();
+  assert.equal(h.ghost.length, 2);
+  assert.equal(h.ghost[1].id, decimal);
+});
+
+test('Escape handled by the editor leaves the draft intact, board Escape still clears it', async t => {
+  const h = await inkHarness(t);
+  const { ToolRegistry } = await import('../src/tools/toolRegistry.js');
+  const registry = { deps: { isModalOrEditorOpen: () => false }, getActiveTool: () => h.tool };
+  h.draw();
+  ToolRegistry.prototype._onKeyDown.call(registry, { key: 'Escape', defaultPrevented: true });
+  assert.equal(h.tool.hasActiveInk(), true);
+  ToolRegistry.prototype._onKeyDown.call(registry, { key: 'Escape', defaultPrevented: false });
+  assert.equal(h.tool.hasActiveInk(), false);
+});

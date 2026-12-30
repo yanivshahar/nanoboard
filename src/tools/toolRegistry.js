@@ -479,7 +479,7 @@ export class ToolRegistry {
 
   /** @param {KeyboardEvent} e */
   _onKeyDown(e) {
-    if (this.deps.isModalOrEditorOpen()) return;
+    if (e.defaultPrevented || this.deps.isModalOrEditorOpen()) return;
     const activeEl = document.activeElement;
     const tag = activeEl?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || activeEl?.isContentEditable) {

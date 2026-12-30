@@ -76,6 +76,7 @@ export function createMathInkTool(deps) {
   let lastCleared = null;
   /** @type {any} */
   let activeStroke = null;
+  let tapStrokeId = null;
   let sessionGen = 0;
   let committingInFlight = false;
   let recognition = null;
@@ -529,6 +530,7 @@ export function createMathInkTool(deps) {
 
     sessionStrokes = [];
     activeStroke = null;
+    tapStrokeId = null;
     currentChunkDisplay = '';
     currentDisplayLatex = '';
     currentCommitLatex = '';
@@ -597,7 +599,10 @@ export function createMathInkTool(deps) {
       if (!latest) return;
       const color = edited.color === initial.color ? latest.color : edited.color;
       const saved = saveEquation({ ...latest, content: edited.content, mode: edited.mode, color });
-      if (saved) clearSession(false);
+      if (saved) {
+        lastCommit = null;
+        clearSession(false);
+      }
     });
     return true;
   }
@@ -617,13 +622,15 @@ export function createMathInkTool(deps) {
    */
   function cancelTapDot() {
     nodeDrag.cancel();
+    const firstTap = tapStrokeId;
+    tapStrokeId = null;
     if (activeStroke?.activatedAppend) {
       clearSession(false);
       return;
     }
     activeStroke = null;
-    if (sessionStrokes.length > 0) {
-      const last = sessionStrokes[sessionStrokes.length - 1];
+    const last = sessionStrokes[sessionStrokes.length - 1];
+    if (firstTap && last?.id === firstTap) {
       const b = computeStrokesBounds([last.rawPoints]);
       const dotTol = 10 / Math.max(0.15, deps.viewport.scale);
       if (b && b.w <= dotTol && b.h <= dotTol) {
@@ -860,6 +867,8 @@ export function createMathInkTool(deps) {
 
       const isTouchLike = ev.originalEvent?.pointerType !== 'mouse';
       const baseStroke = makeDrawStroke([pt], deps.getColor(), deps.getSize(), round2(ev.pressure));
+      // An ignored tap must never remove a previous stroke, such as a decimal point.
+      tapStrokeId = ev.latexId ? baseStroke.id : null;
       activeStroke = {
         ...baseStroke,
         startSx: ev.sx,
