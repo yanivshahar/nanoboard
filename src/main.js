@@ -41,15 +41,17 @@ import {
   saveDefaultOrientation,
   loadMathInkAutoCommit,
   saveMathInkAutoCommit,
+  loadCompactToolbar,
+  saveCompactToolbar,
   loadRoomSnapshot,
   saveRoomSnapshot,
   exportBoardJson,
   importBoardJson,
-} from './sync/storage.js?v=20';
+} from './sync/storage.js?v=24';
 import { exportBoardLatex, generateLatexDocument } from './export/latexExport.js?v=19';
 import { exportBoardPdf } from './export/pdfExport.js?v=19';
-import { ToolbarUI } from './ui/toolbar.js?v=19';
-import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=19';
+import { ToolbarUI } from './ui/toolbar.js?v=24';
+import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=24';
 import { PageBarUI } from './ui/pageBar.js?v=17';
 import { LatexEditorUI } from './ui/latexEditor.js?v=19';
 import { showToast } from './ui/toast.js';
@@ -86,6 +88,7 @@ async function bootstrap() {
 
   const state = new BoardState(bus);
   let theme = loadTheme();
+  let compactToolbar = loadCompactToolbar();
   let katexLib = null;
   let currentRoomId = '';
   let userMovedCameraInRoom = false;
@@ -114,7 +117,15 @@ async function bootstrap() {
     syncMetaThemeColor();
   }
 
+  function applyCompactToolbar(next, { persist = true } = {}) {
+    compactToolbar = Boolean(next);
+    document.documentElement.dataset.compactToolbar = compactToolbar ? '1' : '0';
+    if (persist) saveCompactToolbar(compactToolbar);
+    if (!compactToolbar) toolbar?.closePopover();
+  }
+
   applyTheme(theme, { persist: false });
+  applyCompactToolbar(compactToolbar, { persist: false });
   syncLayoutAttribute();
 
   // Follow live OS dark/light switches until the user explicitly chooses a surface
@@ -514,10 +525,20 @@ async function bootstrap() {
     getRoomId: () => currentRoomId,
     getTheme: () => theme,
     getConfig: () => state.getConfig(),
+    onToggleTheme: () => {
+      const next = nextTheme(theme);
+      applyTheme(next);
+      showToast(`Surface: ${THEME_LABELS[next]}`);
+    },
     onSelectTheme: (next) => applyTheme(next),
     onSelectPattern: (pattern) => selectPattern(pattern),
     onSelectLayout: (layout) => selectLayout(layout),
     onSelectOrientation: (orientation) => selectOrientation(orientation),
+    getCompactToolbar: () => compactToolbar,
+    onToggleCompactToolbar: () => {
+      applyCompactToolbar(!compactToolbar);
+      showToast(compactToolbar ? 'Compact toolbar ON' : 'Full toolbar');
+    },
     onFitView: resetOrFitView,
     onSwitchRoom: (roomId) => {
       enterRoom(roomId, true);

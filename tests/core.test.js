@@ -47,15 +47,17 @@ import { deriveRoomCrypto, encryptPayload, decryptPayload } from '../src/sync/cr
 import {
   getSystemTheme,
   hasSavedTheme,
+  loadCompactToolbar,
   loadDefaultLayout,
   loadDefaultOrientation,
   loadDefaultPattern,
   loadTheme,
+  saveCompactToolbar,
   saveDefaultLayout,
   saveDefaultOrientation,
   saveDefaultPattern,
   saveTheme,
-} from '../src/sync/storage.js?v=20';
+} from '../src/sync/storage.js?v=24';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg || 'Assertion failed');
@@ -913,6 +915,10 @@ export async function runTests() {
         assert(loadDefaultPattern() === 'lines', 'saved pattern persists');
         assert(loadDefaultLayout() === 'a5', 'saved layout persists');
         assert(loadDefaultOrientation() === 'landscape', 'saved orientation persists');
+
+        assert(!loadCompactToolbar(), 'compact toolbar defaults off');
+        saveCompactToolbar(true);
+        assert(loadCompactToolbar(), 'compact toolbar preference persists');
       }
     } finally {
       if (!hadWindow) {

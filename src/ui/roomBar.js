@@ -1,7 +1,11 @@
 import { isNotebookLayout } from '../model/notebook.js?v=17';
+import { THEME_LABELS, nextTheme } from '../model/palette.js?v=14';
 import { showToast } from './toast.js';
 
 const ICONS = {
+  whiteboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
+  yellow: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>`,
+  blackboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
   paper: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>`,
   link: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
   menu: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.5" fill="currentColor" stroke="none"/></svg>`,
@@ -157,6 +161,18 @@ export class RoomBarUI {
     this._peerBadge.appendChild(this._statusDot);
     this._peerBadge.appendChild(this._peerText);
 
+    // Dedicated Surface toggle button (Whiteboard / Yellow Pad / Blackboard — local viewer preference)
+    this._themeBtn = document.createElement('button');
+    this._themeBtn.type = 'button';
+    this._themeBtn.className = 'icon-btn';
+    this._themeBtn.style.height = '28px';
+    this._themeBtn.title = 'Cycle surface (B)';
+    this._themeBtn.setAttribute('aria-label', 'Cycle board surface');
+    this._themeBtn.addEventListener('click', () => {
+      this.closePopovers();
+      this.deps.onToggleTheme?.();
+    });
+
     // Paper settings button (popover anchored to rightPill so it aligns cleanly on 320px-1440px screens)
     this._paperBtn = document.createElement('button');
     this._paperBtn.type = 'button';
@@ -223,6 +239,7 @@ export class RoomBarUI {
     menuWrap.appendChild(this._fileInput);
 
     rightPill.appendChild(this._peerBadge);
+    rightPill.appendChild(this._themeBtn);
     rightPill.appendChild(this._paperBtn);
     rightPill.appendChild(copyBtn);
     rightPill.appendChild(menuWrap);
@@ -260,7 +277,7 @@ export class RoomBarUI {
     });
     this.deps.bus.on('room:change', () => this.sync());
     this.deps.bus.on('theme:change', () => {
-      if (this._paperOpen) this._renderPaperPopover();
+      this._syncThemeButton();
     });
     this.deps.bus.on('config:change', () => {
       this._syncPaperButton();
@@ -281,7 +298,17 @@ export class RoomBarUI {
     const fullLabel = `${statusLabel} · ${this._peerCount} online`;
     this._peerBadge.title = fullLabel;
     this._peerBadge.setAttribute('aria-label', fullLabel);
+    this._syncThemeButton();
     this._syncPaperButton();
+  }
+
+  _syncThemeButton() {
+    const theme = this.deps.getTheme();
+    const upcoming = nextTheme(theme);
+    const label = `Surface: ${THEME_LABELS[theme]} — switch to ${THEME_LABELS[upcoming]}`;
+    this._themeBtn.innerHTML = ICONS[theme] || ICONS.whiteboard;
+    this._themeBtn.title = `${label} (B)`;
+    this._themeBtn.setAttribute('aria-label', label);
   }
 
   _syncPaperButton() {
@@ -325,7 +352,6 @@ export class RoomBarUI {
   }
 
   _renderPaperPopover() {
-    const theme = this.deps.getTheme();
     const cfg = this.deps.getConfig();
     this._paperEl.innerHTML = '';
 
@@ -359,20 +385,6 @@ export class RoomBarUI {
       section.appendChild(seg);
       return section;
     };
-
-    this._paperEl.appendChild(
-      buildGroup(
-        'Surface',
-        'B',
-        [
-          { value: 'whiteboard', label: 'White', title: 'Whiteboard', dot: '#fafaf9' },
-          { value: 'yellow', label: 'Yellow', title: 'Yellow Pad', dot: '#faf2cf' },
-          { value: 'blackboard', label: 'Dark', title: 'Blackboard', dot: '#14191f' },
-        ],
-        theme,
-        (val) => this.deps.onSelectTheme(val)
-      )
-    );
 
     this._paperEl.appendChild(
       buildGroup(
@@ -468,10 +480,10 @@ export class RoomBarUI {
       this._menuEl.appendChild(el);
     };
 
-    const addItem = (label, hint, onClick, isDanger = false) => {
+    const addItem = (label, hint, onClick, isDanger = false, extraClass = '') => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `dropdown-item${isDanger ? ' danger' : ''}`;
+      btn.className = `dropdown-item${isDanger ? ' danger' : ''}${extraClass ? ` ${extraClass}` : ''}`;
       btn.innerHTML = `<span>${label}</span>${hint ? `<span class="kbd-hint">${hint}</span>` : ''}`;
       btn.addEventListener('click', () => {
         this._closeMenu();
@@ -498,6 +510,10 @@ export class RoomBarUI {
     addSep();
     addItem('New random room', '', () => this.deps.onSwitchRoom(generateRoomId()));
     addItem('Join / switch room…', '', () => this._openRoomModal());
+    if (this.deps.onToggleCompactToolbar) {
+      const compact = Boolean(this.deps.getCompactToolbar?.());
+      addItem('Compact toolbar', compact ? 'On' : 'Off', () => this.deps.onToggleCompactToolbar(), false, 'desktop-only-item');
+    }
     addItem('Keyboard shortcuts', '?', () => this._openShortcutsModal());
     addSep();
     addItem(

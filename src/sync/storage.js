@@ -14,6 +14,7 @@ const LAYOUT_KEY = 'nanoboard:v1:layout';
 const ORIENTATION_KEY = 'nanoboard:v1:orientation';
 const LEGACY_GRID_KEY = 'nanoboard:v1:grid';
 const AUTO_COMMIT_KEY = 'nanoboard:v1:mathInkAutoCommit';
+const COMPACT_TOOLBAR_KEY = 'nanoboard:v1:compactToolbar';
 
 /**
  * Resolve default board surface from the OS/browser color scheme.
@@ -150,6 +151,24 @@ export function loadMathInkAutoCommit() {
 export function saveMathInkAutoCommit(enabled) {
   try {
     localStorage.setItem(AUTO_COMMIT_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore
+  }
+}
+
+/** @returns {boolean} */
+export function loadCompactToolbar() {
+  try {
+    return localStorage.getItem(COMPACT_TOOLBAR_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** @param {boolean} enabled */
+export function saveCompactToolbar(enabled) {
+  try {
+    localStorage.setItem(COMPACT_TOOLBAR_KEY, enabled ? '1' : '0');
   } catch {
     // Ignore
   }

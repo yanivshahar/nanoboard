@@ -1042,12 +1042,40 @@ body.math-ink-dragging .latex-node {
   }
 }
 
+:root[data-compact-toolbar="1"] .toolbar-colors,
+:root[data-compact-toolbar="1"] .toolbar-sizes,
+:root[data-compact-toolbar="1"] .toolbar-style-divider {
+  display: none;
+}
+
+:root[data-compact-toolbar="1"] .style-trigger-btn {
+  display: inline-flex;
+}
+
+:root[data-compact-toolbar="1"] .style-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: var(--z-toolbar-popover);
+  bottom: calc(66px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(276px, calc(100vw - 20px));
+  padding: 10px 12px;
+  background: var(--ui-surface-solid);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--ui-shadow);
+  overscroll-behavior: contain;
+}
+
 @media (max-width: 720px) {
   .brand-name,
   .copy-label,
   .paper-label,
   .page-prefix,
   .desktop-only,
+  .desktop-only-item,
   .toolbar-colors,
   .toolbar-sizes,
   .toolbar-view {
