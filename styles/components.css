@@ -1,4 +1,8 @@
 /* Shared Pill & Button Primitives */
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
@@ -609,6 +613,7 @@ textarea:focus-visible {
   font-size: 20px;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: border-color 100ms ease, background-color 100ms ease;
 }
 
@@ -655,9 +660,9 @@ textarea:focus-visible {
 }
 
 .latex-node.is-selected {
-  border-color: var(--selection-stroke);
+  border-color: color-mix(in srgb, var(--selection-stroke) 62%, transparent);
   border-style: dashed;
-  background: color-mix(in srgb, var(--selection-stroke) 6%, transparent);
+  background: color-mix(in srgb, var(--selection-stroke) 2.5%, transparent);
 }
 
 .latex-node.is-ink-measure {
@@ -669,15 +674,15 @@ textarea:focus-visible {
 }
 
 .latex-node.is-ink-continuing {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
   border-style: dashed;
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  background: color-mix(in srgb, var(--accent) 2.5%, transparent);
 }
 
 .latex-node.is-ink-dragging {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
   border-style: dashed;
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  background: color-mix(in srgb, var(--accent) 3.5%, transparent);
   z-index: 4;
 }
 
@@ -687,12 +692,12 @@ body.math-ink-dragging .latex-node {
 }
 
 .latex-node.is-just-committed {
-  animation: ink-commit-fade 120ms ease-out;
+  animation: ink-commit-fade 100ms ease-out;
 }
 
 @keyframes ink-commit-fade {
   from {
-    opacity: 0.6;
+    opacity: 0.85;
   }
   to {
     opacity: 1;
@@ -1116,7 +1121,7 @@ body.math-ink-dragging .latex-node {
   left: 0;
   right: 0;
   margin-inline: auto;
-  width: min(640px, calc(100vw - 20px - var(--safe-left) - var(--safe-right)));
+  width: min(840px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
   pointer-events: auto;
   user-select: none;
   -webkit-user-select: none;

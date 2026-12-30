@@ -1,6 +1,8 @@
 import { normalizeTheme } from '../model/palette.js?v=14';
 import {
   isValidBoardConfig,
+  normalizeLayout,
+  normalizeOrientation,
   normalizePattern,
   sanitizeBoardConfig,
 } from '../model/notebook.js?v=17';
@@ -8,19 +10,51 @@ import {
 const ROOM_PREFIX = 'nanoboard:v1:room:';
 const THEME_KEY = 'nanoboard:v1:theme';
 const PATTERN_KEY = 'nanoboard:v1:pattern';
+const LAYOUT_KEY = 'nanoboard:v1:layout';
+const ORIENTATION_KEY = 'nanoboard:v1:orientation';
 const LEGACY_GRID_KEY = 'nanoboard:v1:grid';
 const AUTO_COMMIT_KEY = 'nanoboard:v1:mathInkAutoCommit';
 
 /**
+ * Resolve default board surface from the OS/browser color scheme.
+ * @returns {'whiteboard' | 'blackboard'}
+ */
+export function getSystemTheme() {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'blackboard' : 'whiteboard';
+    }
+  } catch {
+    // Ignore matchMedia errors
+  }
+  return 'whiteboard';
+}
+
+/**
+ * Whether the user has explicitly saved a surface preference in this browser.
+ * @returns {boolean}
+ */
+export function hasSavedTheme() {
+  try {
+    return localStorage.getItem(THEME_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Load persisted theme preference ('whiteboard' | 'yellow' | 'blackboard').
+ * Falls back to matching the system color scheme when no user preference is saved yet.
  * @returns {import('../model/types.js').ThemeMode}
  */
 export function loadTheme() {
   try {
-    return normalizeTheme(localStorage.getItem(THEME_KEY));
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved !== null) return normalizeTheme(saved);
   } catch {
-    return 'whiteboard';
+    // Ignore storage errors
   }
+  return getSystemTheme();
 }
 
 /** @param {import('../model/types.js').ThemeMode} theme */
@@ -55,6 +89,48 @@ export function saveDefaultPattern(pattern) {
     const normalized = normalizePattern(pattern);
     localStorage.setItem(PATTERN_KEY, normalized);
     localStorage.setItem(LEGACY_GRID_KEY, normalized === 'blank' ? '0' : '1');
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Load user's preferred layout for fresh/unconfigured rooms ('infinite' | 'a4' | 'a5').
+ * @returns {import('../model/types.js').BoardLayout}
+ */
+export function loadDefaultLayout() {
+  try {
+    return normalizeLayout(localStorage.getItem(LAYOUT_KEY));
+  } catch {
+    return 'infinite';
+  }
+}
+
+/** @param {import('../model/types.js').BoardLayout} layout */
+export function saveDefaultLayout(layout) {
+  try {
+    localStorage.setItem(LAYOUT_KEY, normalizeLayout(layout));
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Load user's preferred page orientation for fresh/unconfigured rooms ('portrait' | 'landscape').
+ * @returns {import('../model/types.js').PageOrientation}
+ */
+export function loadDefaultOrientation() {
+  try {
+    return normalizeOrientation(localStorage.getItem(ORIENTATION_KEY));
+  } catch {
+    return 'portrait';
+  }
+}
+
+/** @param {import('../model/types.js').PageOrientation} orientation */
+export function saveDefaultOrientation(orientation) {
+  try {
+    localStorage.setItem(ORIENTATION_KEY, normalizeOrientation(orientation));
   } catch {
     // Ignore
   }

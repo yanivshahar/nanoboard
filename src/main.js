@@ -30,17 +30,22 @@ import { BroadcastTransport } from './sync/broadcastTransport.js';
 import { CompositeTransport } from './sync/compositeTransport.js';
 import { SyncEngine } from './sync/syncEngine.js?v=19';
 import {
+  hasSavedTheme,
   loadTheme,
   saveTheme,
   loadDefaultPattern,
   saveDefaultPattern,
+  loadDefaultLayout,
+  saveDefaultLayout,
+  loadDefaultOrientation,
+  saveDefaultOrientation,
   loadMathInkAutoCommit,
   saveMathInkAutoCommit,
   loadRoomSnapshot,
   saveRoomSnapshot,
   exportBoardJson,
   importBoardJson,
-} from './sync/storage.js?v=19';
+} from './sync/storage.js?v=20';
 import { exportBoardLatex, generateLatexDocument } from './export/latexExport.js?v=19';
 import { exportBoardPdf } from './export/pdfExport.js?v=19';
 import { ToolbarUI } from './ui/toolbar.js?v=19';
@@ -95,11 +100,11 @@ async function bootstrap() {
     }
   }
 
-  function applyTheme(next) {
+  function applyTheme(next, { persist = true } = {}) {
     theme = normalizeTheme(next);
     document.documentElement.dataset.theme = theme;
     syncMetaThemeColor();
-    saveTheme(theme);
+    if (persist) saveTheme(theme);
     bus.emit('theme:change', { theme });
   }
 
@@ -109,8 +114,23 @@ async function bootstrap() {
     syncMetaThemeColor();
   }
 
-  applyTheme(theme);
+  applyTheme(theme, { persist: false });
   syncLayoutAttribute();
+
+  // Follow live OS dark/light switches until the user explicitly chooses a surface
+  if (typeof window.matchMedia === 'function') {
+    const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSystemThemeChange = (e) => {
+      if (!hasSavedTheme()) {
+        applyTheme(e.matches ? 'blackboard' : 'whiteboard', { persist: false });
+      }
+    };
+    if (typeof darkMq.addEventListener === 'function') {
+      darkMq.addEventListener('change', onSystemThemeChange);
+    } else if (typeof darkMq.addListener === 'function') {
+      darkMq.addListener(onSystemThemeChange);
+    }
+  }
 
   // 2. Sync & transport layer (E2EE MQTT-over-WSS relay + local BroadcastChannel)
   const transport = new CompositeTransport([
@@ -169,6 +189,7 @@ async function bootstrap() {
   function selectLayout(layout) {
     const prev = state.getConfig().layout;
     actions.setLayout(layout);
+    saveDefaultLayout(layout);
     if (prev !== layout) {
       if (isNotebookLayout(layout)) {
         actions.focusPage(0);
@@ -184,6 +205,7 @@ async function bootstrap() {
     // Capture active page BEFORE updating orientation (stride changes synchronously on config:change)
     const activePage = pageBar ? pageBar.getCurrentPageIndex() : 0;
     actions.setOrientation(orientation);
+    saveDefaultOrientation(orientation);
     if (prevCfg.orientation !== orientation && isNotebookLayout(prevCfg.layout)) {
       actions.focusPage(activePage);
       showToast(`${prevCfg.layout.toUpperCase()} ${orientation === 'landscape' ? 'Landscape' : 'Portrait'}`);
@@ -471,7 +493,11 @@ async function bootstrap() {
     }
 
     const snap = loadRoomSnapshot(roomId);
-    state.resetForRoom(snap.items, snap.config, { pattern: loadDefaultPattern() });
+    state.resetForRoom(snap.items, snap.config, {
+      pattern: loadDefaultPattern(),
+      layout: loadDefaultLayout(),
+      orientation: loadDefaultOrientation(),
+    });
     lastKnownLayout = state.getConfig().layout;
     if (isNotebookLayout(lastKnownLayout)) {
       actions.focusPage(0);

@@ -44,6 +44,18 @@ import {
   MqttPacketParser,
 } from '../src/sync/mqttCodec.js';
 import { deriveRoomCrypto, encryptPayload, decryptPayload } from '../src/sync/crypto.js';
+import {
+  getSystemTheme,
+  hasSavedTheme,
+  loadDefaultLayout,
+  loadDefaultOrientation,
+  loadDefaultPattern,
+  loadTheme,
+  saveDefaultLayout,
+  saveDefaultOrientation,
+  saveDefaultPattern,
+  saveTheme,
+} from '../src/sync/storage.js?v=20';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg || 'Assertion failed');
@@ -843,6 +855,80 @@ export async function runTests() {
       }
     });
   }
+
+  await test('Storage defaults match system theme, default to dotted, and remember user prefs', () => {
+    const hadWindow = typeof globalThis.window !== 'undefined';
+    const origMatchMedia = hadWindow ? globalThis.window.matchMedia : undefined;
+    const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+    const mem = new Map();
+    const fakeStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+      removeItem: (k) => mem.delete(k),
+      clear: () => mem.clear(),
+    };
+    let darkSystem = true;
+    const fakeMatchMedia = (q) => ({ matches: darkSystem && q.includes('dark') });
+    let mockedStorage = false;
+
+    try {
+      if (!hadWindow) {
+        /** @type {any} */ (globalThis).window = { matchMedia: fakeMatchMedia };
+      } else {
+        globalThis.window.matchMedia = fakeMatchMedia;
+      }
+      try {
+        Object.defineProperty(globalThis, 'localStorage', {
+          configurable: true,
+          writable: true,
+          value: fakeStorage,
+        });
+        mockedStorage = true;
+      } catch {
+        // Fallback if browser locks localStorage property
+      }
+
+      if (mockedStorage) {
+        assert(!hasSavedTheme(), 'no theme saved initially');
+        assert(getSystemTheme() === 'blackboard', 'dark system maps to blackboard');
+        assert(loadTheme() === 'blackboard', 'unsaved theme follows dark system');
+
+        darkSystem = false;
+        assert(getSystemTheme() === 'whiteboard', 'light system maps to whiteboard');
+        assert(loadTheme() === 'whiteboard', 'unsaved theme follows light system');
+
+        assert(loadDefaultPattern() === 'dotted', 'default pattern is dotted');
+        assert(loadDefaultLayout() === 'infinite', 'default layout is infinite');
+        assert(loadDefaultOrientation() === 'portrait', 'default orientation is portrait');
+
+        saveTheme('yellow');
+        darkSystem = true;
+        assert(hasSavedTheme(), 'explicit theme marked saved');
+        assert(loadTheme() === 'yellow', 'explicit theme overrides system theme');
+
+        saveDefaultPattern('lines');
+        saveDefaultLayout('a5');
+        saveDefaultOrientation('landscape');
+        assert(loadDefaultPattern() === 'lines', 'saved pattern persists');
+        assert(loadDefaultLayout() === 'a5', 'saved layout persists');
+        assert(loadDefaultOrientation() === 'landscape', 'saved orientation persists');
+      }
+    } finally {
+      if (!hadWindow) {
+        delete (/** @type {any} */ (globalThis).window);
+      } else {
+        globalThis.window.matchMedia = origMatchMedia;
+      }
+      if (mockedStorage) {
+        if (origStorageDesc) {
+          Object.defineProperty(globalThis, 'localStorage', origStorageDesc);
+        } else {
+          delete (/** @type {any} */ (globalThis).localStorage);
+        }
+      }
+    }
+  });
 
   return results;
 }
