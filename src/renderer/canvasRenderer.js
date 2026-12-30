@@ -7,7 +7,7 @@ import {
   getPageSpec,
   getVisiblePageIndices,
   isNotebookLayout,
-} from '../model/notebook.js?v=16';
+} from '../model/notebook.js?v=17';
 
 /**
  * High-DPI 2D canvas renderer optimized for older phones & desktop:
@@ -467,7 +467,6 @@ export class CanvasRenderer {
     while (spacing * vp.scale < 18) spacing *= 2;
     while (spacing * vp.scale > 76) spacing /= 2;
 
-    const screenSpacing = spacing * vp.scale;
     const firstWorldY = Math.floor(-vp.y / vp.scale / spacing) * spacing;
     const maxWorldY = (this.height - vp.y) / vp.scale + spacing;
 

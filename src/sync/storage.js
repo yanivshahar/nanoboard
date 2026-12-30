@@ -3,7 +3,7 @@ import {
   isValidBoardConfig,
   normalizePattern,
   sanitizeBoardConfig,
-} from '../model/notebook.js?v=16';
+} from '../model/notebook.js?v=17';
 
 const ROOM_PREFIX = 'nanoboard:v1:room:';
 const THEME_KEY = 'nanoboard:v1:theme';
@@ -142,7 +142,7 @@ export function exportBoardJson(roomId, state) {
 /**
  * Parse and validate an imported `.nanoboard.json` file (supports v1 and v2 formats).
  * @param {File} file
- * @returns {Promise<{ items: import('../model/types.js').BoardItem[], config: Pick<import('../model/types.js').BoardConfig, 'layout' | 'pageCount' | 'pattern'> | null }>}
+ * @returns {Promise<{ items: import('../model/types.js').BoardItem[], config: Pick<import('../model/types.js').BoardConfig, 'layout' | 'orientation' | 'pageCount' | 'pattern'> | null }>}
  */
 export async function importBoardJson(file) {
   const text = await file.text();

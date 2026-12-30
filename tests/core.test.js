@@ -1,8 +1,8 @@
 import { createEventBus } from '../src/core/eventBus.js';
-import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js?v=14';
-import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js?v=16';
-import { HistoryManager } from '../src/core/history.js?v=16';
-import { createBoardActions } from '../src/core/actions.js?v=16';
+import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js?v=17';
+import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js?v=17';
+import { HistoryManager } from '../src/core/history.js?v=17';
+import { createBoardActions } from '../src/core/actions.js?v=17';
 import {
   thinStrokePoints,
   hitTestStroke,
@@ -26,17 +26,18 @@ import {
   getPageRect,
   getPageSpec,
   getVisiblePageIndices,
+  isValidBoardConfig,
   pageMmToWorld,
   sanitizeBoardConfig,
   worldToPageMm,
-} from '../src/model/notebook.js?v=16';
+} from '../src/model/notebook.js?v=17';
 import {
   escapeLatexText,
   generateLatexDocument,
   sanitizeMathForLatex,
   stripLatexComments,
-} from '../src/export/latexExport.js?v=16';
-import { exportBoardPdf } from '../src/export/pdfExport.js?v=16';
+} from '../src/export/latexExport.js?v=17';
+import { exportBoardPdf } from '../src/export/pdfExport.js?v=17';
 import {
   encodeRemainingLength,
   buildPublishPacket,
@@ -404,6 +405,7 @@ export async function runTests() {
 
     const clean = sanitizeBoardConfig({ layout: 'bogus', pattern: 'lines', pageCount: 999 });
     assert(clean.layout === 'infinite' && clean.pattern === 'lines' && clean.pageCount === MAX_PAGES, 'config sanitized');
+    assert(!isValidBoardConfig([]), 'array rejected by isValidBoardConfig');
     assert(getPageRect('a4', NaN) === null && getPageRect('a4', Infinity) === null, 'non-finite pageIndex rejected');
   });
 
@@ -571,6 +573,23 @@ export async function runTests() {
 
     const added = actions.addPage();
     assert(added && added.addedIndex === 1 && state.getConfig().pageCount === 2, 'added page 2');
+
+    // jumpToPage preserves exact relative spot (localX, localY) and zoom level across pages
+    actions.focusPage(0);
+    vp.zoomAt(1.5, 600, 400);
+    vp.panBy(-60, -240);
+    const p0Rect = getPageRect('a4', 0);
+    const p1Rect = getPageRect('a4', 1);
+    const beforeCenter = vp.screenToWorld(600, 400);
+    const relXBefore = beforeCenter.x - p0Rect.x;
+    const relYBefore = beforeCenter.y - p0Rect.y;
+    const scaleBefore = vp.scale;
+
+    actions.jumpToPage(1);
+    const afterCenter = vp.screenToWorld(600, 400);
+    assertClose(vp.scale, scaleBefore, 1e-6, 'jumpToPage preserves zoom');
+    assertClose(afterCenter.x - p1Rect.x, relXBefore, 1e-4, 'jumpToPage preserves relative X');
+    assertClose(afterCenter.y - p1Rect.y, relYBefore, 1e-4, 'jumpToPage preserves relative Y');
 
     // Place a stroke strictly on page 2
     const p1 = getPageRect('a4', 1);

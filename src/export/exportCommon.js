@@ -5,7 +5,7 @@ import {
   getAllPageRects,
   getPageSpec,
   isNotebookLayout,
-} from '../model/notebook.js?v=16';
+} from '../model/notebook.js?v=17';
 import { normalizeTheme, resolveColor, resolveStrokeWidth, resolveSurface } from '../model/palette.js?v=14';
 
 /**

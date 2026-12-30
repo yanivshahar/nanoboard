@@ -1,8 +1,8 @@
 import { createEventBus } from './core/eventBus.js';
-import { Viewport } from './core/viewport.js?v=14';
-import { BoardState } from './core/state.js?v=16';
-import { HistoryManager } from './core/history.js?v=16';
-import { createBoardActions } from './core/actions.js?v=16';
+import { Viewport } from './core/viewport.js?v=17';
+import { BoardState } from './core/state.js?v=17';
+import { HistoryManager } from './core/history.js?v=17';
+import { createBoardActions } from './core/actions.js?v=17';
 import {
   THEME_LABELS,
   nextTheme,
@@ -14,15 +14,15 @@ import {
   clampNotebookWheelPan,
   isNotebookLayout,
   nextPattern,
-} from './model/notebook.js?v=16';
-import { CanvasRenderer } from './renderer/canvasRenderer.js?v=16';
+} from './model/notebook.js?v=17';
+import { CanvasRenderer } from './renderer/canvasRenderer.js?v=17';
 import { LatexOverlay } from './renderer/latexOverlay.js?v=14';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js?v=16';
+import { ToolRegistry } from './tools/toolRegistry.js?v=17';
 import { createPenTool } from './tools/penTool.js';
-import { createEraserTool } from './tools/eraserTool.js?v=16';
+import { createEraserTool } from './tools/eraserTool.js?v=17';
 import { createLatexTool } from './tools/latexTool.js';
-import { createSelectTool } from './tools/selectTool.js?v=16';
+import { createSelectTool } from './tools/selectTool.js?v=17';
 import { createPanTool } from './tools/panTool.js';
 import { MqttRelayTransport } from './sync/mqttRelayTransport.js';
 import { BroadcastTransport } from './sync/broadcastTransport.js';
@@ -37,12 +37,12 @@ import {
   saveRoomSnapshot,
   exportBoardJson,
   importBoardJson,
-} from './sync/storage.js?v=16';
-import { exportBoardLatex, generateLatexDocument } from './export/latexExport.js?v=16';
-import { exportBoardPdf } from './export/pdfExport.js?v=16';
-import { ToolbarUI } from './ui/toolbar.js?v=16';
-import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=16';
-import { PageBarUI } from './ui/pageBar.js?v=16';
+} from './sync/storage.js?v=17';
+import { exportBoardLatex, generateLatexDocument } from './export/latexExport.js?v=17';
+import { exportBoardPdf } from './export/pdfExport.js?v=17';
+import { ToolbarUI } from './ui/toolbar.js?v=17';
+import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=17';
+import { PageBarUI } from './ui/pageBar.js?v=17';
 import { LatexEditorUI } from './ui/latexEditor.js?v=14';
 import { showToast } from './ui/toast.js';
 
@@ -61,6 +61,7 @@ async function bootstrap() {
   const roomBarEl = /** @type {HTMLElement} */ (document.getElementById('room-bar'));
   const pageBarEl = /** @type {HTMLElement} */ (document.getElementById('page-bar'));
   const toolbarEl = /** @type {HTMLElement} */ (document.getElementById('toolbar'));
+  const stylePopoverEl = /** @type {HTMLElement | null} */ (document.getElementById('style-popover'));
   const selectionBarEl = /** @type {HTMLElement} */ (document.getElementById('selection-bar'));
   const latexEditorEl = /** @type {HTMLElement} */ (document.getElementById('latex-editor-root'));
   const modalRootEl = /** @type {HTMLElement} */ (document.getElementById('modal-root'));
@@ -118,6 +119,7 @@ async function bootstrap() {
 
   // 3. Renderers & reusable board actions
   let tools = null;
+  let toolbar = null;
   let roomBar = null;
   let pageBar = null;
   const getSelectedId = () => (tools ? tools.selectedId : null);
@@ -175,9 +177,11 @@ async function bootstrap() {
 
   function selectOrientation(orientation) {
     const prevCfg = state.getConfig();
+    // Capture active page BEFORE updating orientation (stride changes synchronously on config:change)
+    const activePage = pageBar ? pageBar.getCurrentPageIndex() : 0;
     actions.setOrientation(orientation);
     if (prevCfg.orientation !== orientation && isNotebookLayout(prevCfg.layout)) {
-      actions.focusPage(pageBar ? pageBar.getCurrentPageIndex() : 0);
+      actions.focusPage(activePage);
       showToast(`${prevCfg.layout.toUpperCase()} ${orientation === 'landscape' ? 'Landscape' : 'Portrait'}`);
     }
   }
@@ -264,7 +268,7 @@ async function bootstrap() {
       const cur = pageBar ? pageBar.getCurrentPageIndex() : 0;
       if (cur > 0) {
         userMovedCameraInRoom = true;
-        actions.focusPage(cur - 1, { preserveScale: true });
+        actions.jumpToPage(cur - 1);
       }
     },
     onNextPage: () => {
@@ -273,17 +277,19 @@ async function bootstrap() {
       const cur = pageBar ? pageBar.getCurrentPageIndex() : 0;
       if (cur < cfg.pageCount - 1) {
         userMovedCameraInRoom = true;
-        actions.focusPage(cur + 1, { preserveScale: true });
+        actions.jumpToPage(cur + 1);
       }
     },
     onClosePopovers: () => {
       const a = Boolean(roomBar?.closePopovers());
       const b = Boolean(pageBar?.closePopover());
-      return a || b;
+      const c = Boolean(toolbar?.closePopover());
+      return a || b || c;
     },
     onOpenShortcuts: () => {
       roomBar?.closePopovers();
       pageBar?.closePopover();
+      toolbar?.closePopover();
       roomBar?.openShortcutsModal();
     },
     getNotebookScrollDelta: (dx, dy) => {
@@ -349,7 +355,7 @@ async function bootstrap() {
   });
 
   // 6. Toolbar, Page Bar & Room Bar UI
-  new ToolbarUI(toolbarEl, selectionBarEl, {
+  toolbar = new ToolbarUI(toolbarEl, selectionBarEl, stylePopoverEl, {
     bus,
     tools,
     history,
@@ -363,6 +369,10 @@ async function bootstrap() {
       showToast(`Surface: ${THEME_LABELS[next]}`);
     },
     onResetView: resetOrFitView,
+    onOpenPopover: () => {
+      roomBar?.closePopovers();
+      pageBar?.closePopover();
+    },
     onEditSelected: () => {
       if (tools.selectedId) openExistingLatex(tools.selectedId);
     },
@@ -377,7 +387,7 @@ async function bootstrap() {
     getConfig: () => state.getConfig(),
     onSelectPage: (idx) => {
       userMovedCameraInRoom = true;
-      actions.focusPage(idx, { preserveScale: true });
+      actions.jumpToPage(idx);
     },
     onAddPage: addNotebookPage,
     onRemoveLastPage: removeLastNotebookPage,
@@ -413,6 +423,7 @@ async function bootstrap() {
     roomBar?.closePopovers();
     roomBar?.closeModal();
     pageBar?.closePopover();
+    toolbar?.closePopover();
     tools.setSelectedId(null);
     cursorOverlay.clear();
     canvasRenderer.clearRemoteDrafts();

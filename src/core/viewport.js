@@ -122,7 +122,6 @@ export class Viewport {
       nextScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, nextScale));
     }
 
-    const scaledW = rect.width * nextScale;
     const scaledH = rect.height * nextScale;
     const centerX = rect.x + rect.width * 0.5;
 

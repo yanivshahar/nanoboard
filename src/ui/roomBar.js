@@ -1,4 +1,4 @@
-import { isNotebookLayout } from '../model/notebook.js?v=16';
+import { isNotebookLayout } from '../model/notebook.js?v=17';
 import { showToast } from './toast.js';
 
 const ICONS = {

@@ -1,16 +1,18 @@
-import { cloneItem } from './state.js?v=16';
+import { cloneItem } from './state.js?v=17';
 import { makeId, round2 } from './id.js';
 import { getStrokeBounds, translateStroke } from '../model/geometry.js';
 import {
   MAX_PAGES,
   MIN_PAGES,
   getItemPageIndices,
+  getNearestPageIndex,
   getPageRect,
+  getPageSpec,
   isNotebookLayout,
   normalizeLayout,
   normalizeOrientation,
   normalizePattern,
-} from '../model/notebook.js?v=16';
+} from '../model/notebook.js?v=17';
 
 /**
  * Reusable, testable board item & notebook document mutations
@@ -260,7 +262,7 @@ export function createBoardActions(deps) {
     },
 
     /**
-     * Frame a specific notebook page cleanly in the viewport.
+     * Frame a specific notebook page cleanly in the viewport (top-aligned / centered).
      * @param {number} pageIndex
      * @param {{ preserveScale?: boolean }} [opts]
      */
@@ -272,6 +274,42 @@ export function createBoardActions(deps) {
       if (rect) {
         deps.viewport.fitRect(rect, opts);
       }
+    },
+
+    /**
+     * Switch to another notebook page while preserving the exact relative spot (localX, localY)
+     * and zoom level on screen. Falls back to `focusPage` if the camera was far off-page.
+     * @param {number} pageIndex
+     */
+    jumpToPage(pageIndex) {
+      const cur = deps.state.getConfig();
+      if (!isNotebookLayout(cur.layout)) return;
+      const spec = getPageSpec(cur.layout, cur.orientation);
+      if (!spec) return;
+
+      const targetIdx = Math.max(0, Math.min(cur.pageCount - 1, pageIndex));
+      const vp = deps.viewport;
+      const centerWorld = vp.screenToWorld(vp.stageWidth * 0.5, vp.stageHeight * 0.45);
+      const fromIdx = getNearestPageIndex(cur.layout, cur.pageCount, centerWorld.y, cur.orientation);
+      if (fromIdx === targetIdx) return;
+
+      const fromRect = getPageRect(cur.layout, fromIdx, cur.orientation);
+      const toRect = getPageRect(cur.layout, targetIdx, cur.orientation);
+      if (!fromRect || !toRect) return;
+
+      const onCurrentPageRegion =
+        centerWorld.x >= fromRect.x - fromRect.width * 0.5 &&
+        centerWorld.x <= fromRect.right + fromRect.width * 0.5 &&
+        centerWorld.y >= fromRect.y - spec.gapPx &&
+        centerWorld.y <= fromRect.bottom + spec.gapPx;
+
+      if (!onCurrentPageRegion) {
+        vp.fitRect(toRect, { preserveScale: true });
+        return;
+      }
+
+      const deltaWorldY = toRect.y - fromRect.y;
+      vp.panBy(0, -deltaWorldY * vp.scale);
     },
   };
 }

@@ -1,6 +1,6 @@
 import { getStrokeBounds } from '../model/geometry.js';
 import { renderLatexContent } from '../model/latex.js?v=14';
-import { PX_PER_MM } from '../model/notebook.js?v=16';
+import { PX_PER_MM } from '../model/notebook.js?v=17';
 import {
   boundsIntersectsPage,
   buildExportPages,
@@ -8,7 +8,7 @@ import {
   getLatexWorldBounds,
   pickPrimaryPageForBounds,
   resolveExportTheme,
-} from './exportCommon.js?v=16';
+} from './exportCommon.js?v=17';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const PRINT_STYLE_ID = 'nanoboard-print-page-style';
@@ -27,7 +27,7 @@ let savedDocumentTitle = null;
 function fmt(n) {
   const safe = Number.isFinite(n) ? n : 0;
   const r = Math.round(safe * 100) / 100;
-  return Number.isInteger(r) ? String(r) : String(r);
+  return Object.is(r, -0) || r === 0 ? '0' : String(r);
 }
 
 /**

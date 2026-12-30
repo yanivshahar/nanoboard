@@ -167,7 +167,7 @@ export function createDefaultBoardConfig(overrides = {}) {
  * @returns {boolean}
  */
 export function isValidBoardConfig(obj) {
-  if (!obj || typeof obj !== 'object') return false;
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
   if (obj.layout !== undefined && obj.layout !== 'infinite' && obj.layout !== 'a4' && obj.layout !== 'a5') {
     return false;
   }

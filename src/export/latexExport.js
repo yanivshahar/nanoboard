@@ -9,7 +9,7 @@ import {
   getLatexWorldBounds,
   pickPrimaryPageForBounds,
   resolveExportTheme,
-} from './exportCommon.js?v=16';
+} from './exportCommon.js?v=17';
 
 const TEX_PT_PER_MM = 72.27 / 25.4;
 const TEN_PT_MM = (10 * 25.4) / 72.27; // 3.514598mm per 10pt em baseline
@@ -410,7 +410,7 @@ function clipSegment(x0, y0, x1, y1, minX, minY, maxX, maxY) {
 
   let c0 = code(x0, y0);
   let c1 = code(x1, y1);
-  while (true) {
+  for (let iter = 0; iter < 12; iter++) {
     if (!(c0 | c1)) return [x0, y0, x1, y1];
     if (c0 & c1) return null;
     const out = c0 || c1;
@@ -439,6 +439,7 @@ function clipSegment(x0, y0, x1, y1, minX, minY, maxX, maxY) {
       c1 = code(x1, y1);
     }
   }
+  return null;
 }
 
 /**

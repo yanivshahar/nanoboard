@@ -1,4 +1,4 @@
-import { cloneItem } from './state.js?v=16';
+import { cloneItem } from './state.js?v=17';
 
 const MAX_HISTORY = 100;
 

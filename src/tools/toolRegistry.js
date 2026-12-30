@@ -430,10 +430,12 @@ export class ToolRegistry {
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
 
-    if (e.code === 'Space' && !e.repeat) {
+    if (e.code === 'Space') {
       e.preventDefault();
-      this._spaceDown = true;
-      this._updateCursor();
+      if (!e.repeat) {
+        this._spaceDown = true;
+        this._updateCursor();
+      }
       return;
     }
 

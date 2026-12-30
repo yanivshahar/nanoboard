@@ -3,7 +3,7 @@ import {
   getNearestPageIndex,
   getPageRect,
   isNotebookLayout,
-} from '../model/notebook.js?v=16';
+} from '../model/notebook.js?v=17';
 
 const ICONS = {
   prev: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>`,

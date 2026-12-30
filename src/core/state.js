@@ -1,4 +1,4 @@
-import { createDefaultBoardConfig, sanitizeBoardConfig } from '../model/notebook.js?v=16';
+import { createDefaultBoardConfig, sanitizeBoardConfig } from '../model/notebook.js?v=17';
 
 /**
  * Deep-clone a plain JSON board item.
@@ -104,7 +104,7 @@ export class BoardState {
 
   /**
    * Update room configuration locally with a fresh monotonic LWW timestamp.
-   * @param {Partial<Pick<import('../model/types.js').BoardConfig, 'layout' | 'pageCount' | 'pattern'>>} patch
+   * @param {Partial<Pick<import('../model/types.js').BoardConfig, 'layout' | 'orientation' | 'pageCount' | 'pattern'>>} patch
    * @param {string} clientId
    * @returns {import('../model/types.js').BoardConfig}
    */

@@ -6,8 +6,8 @@ import {
   nextTheme,
   resolveColor,
 } from '../model/palette.js?v=14';
-import { MIN_SCALE, MAX_SCALE } from '../core/viewport.js?v=14';
-import { isNotebookLayout } from '../model/notebook.js?v=16';
+import { MIN_SCALE, MAX_SCALE } from '../core/viewport.js?v=17';
+import { isNotebookLayout } from '../model/notebook.js?v=17';
 
 const TOOL_ICONS = {
   pen: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
@@ -28,14 +28,20 @@ const TOOL_ICONS = {
 };
 
 const SIZE_DOT_PX = { sm: 4, md: 7, lg: 11 };
+const TRIGGER_DOT_PX = { sm: 7, md: 11, lg: 15 };
+const SIZE_LABELS = { sm: 'Thin', md: 'Med', lg: 'Bold' };
 
 /**
- * Floating responsive toolbar + contextual selection action bar.
+ * Floating responsive toolbar + contextual selection action bar + mobile upward Style popover.
+ * On desktop (>720px), displays tools, colors, sizes, undo/redo, surface toggle, and zoom stepper inline.
+ * On mobile (<=720px), collapses colors & stroke sizes into a live Style button + upward popover
+ * and hides the redundant Surface toggle (already in Paper popover) so the bar fits in one row with zero scroll.
  */
 export class ToolbarUI {
   /**
    * @param {HTMLElement} toolbarEl
    * @param {HTMLElement} selectionBarEl
+   * @param {HTMLElement | null} stylePopoverEl
    * @param {{
    *   bus: ReturnType<import('../core/eventBus.js').createEventBus>,
    *   tools: import('../tools/toolRegistry.js').ToolRegistry,
@@ -46,29 +52,74 @@ export class ToolbarUI {
    *   getConfig?: () => import('../model/types.js').BoardConfig,
    *   onToggleTheme: () => void,
    *   onResetView?: () => void,
+   *   onOpenPopover?: () => void,
    *   onEditSelected: () => void,
    *   onDuplicateSelected: () => void,
    *   onDeleteSelected: () => void,
    *   onRecolorSelected: (color: import('../model/types.js').PaletteKey) => void,
    * }} deps
    */
-  constructor(toolbarEl, selectionBarEl, deps) {
+  constructor(toolbarEl, selectionBarEl, stylePopoverEl, deps) {
     this.toolbarEl = toolbarEl;
     this.selectionBarEl = selectionBarEl;
+    this.stylePopoverEl = stylePopoverEl;
     this.deps = deps;
 
+    this._styleOpen = false;
+    /** @type {Map<string, HTMLButtonElement[]>} */
+    this._colorButtons = new Map();
+    /** @type {Map<string, HTMLButtonElement[]>} */
+    this._sizeButtons = new Map();
+
     this._buildToolbar();
+    this._buildStylePopover();
     this._bindEvents();
     this.sync();
+  }
+
+  closePopover() {
+    if (!this._styleOpen) return false;
+    this._styleOpen = false;
+    this.stylePopoverEl?.classList.add('hidden');
+    this._styleBtn?.classList.remove('is-active');
+    this._styleBtn?.setAttribute('aria-expanded', 'false');
+    return true;
+  }
+
+  _toggleStylePopover() {
+    if (!this.stylePopoverEl) return;
+    if (this._styleOpen) {
+      this.closePopover();
+    } else {
+      this.deps.onOpenPopover?.();
+      this._styleOpen = true;
+      this.stylePopoverEl.classList.remove('hidden');
+      this._styleBtn.classList.add('is-active');
+      this._styleBtn.setAttribute('aria-expanded', 'true');
+    }
+  }
+
+  /** @param {string} key @param {HTMLButtonElement} btn */
+  _trackColorBtn(key, btn) {
+    const list = this._colorButtons.get(key) || [];
+    list.push(btn);
+    this._colorButtons.set(key, list);
+  }
+
+  /** @param {string} size @param {HTMLButtonElement} btn */
+  _trackSizeBtn(size, btn) {
+    const list = this._sizeButtons.get(size) || [];
+    list.push(btn);
+    this._sizeButtons.set(size, list);
   }
 
   _buildToolbar() {
     const el = this.toolbarEl;
     el.innerHTML = '';
 
-    // 1. Tool buttons
+    // 1. Tool buttons (always visible)
     const toolGroup = document.createElement('div');
-    toolGroup.className = 'toolbar-group';
+    toolGroup.className = 'toolbar-group toolbar-tools';
     this._toolButtons = new Map();
 
     for (const tool of this.deps.tools.tools.values()) {
@@ -79,19 +130,34 @@ export class ToolbarUI {
       btn.title = `${tool.label}${tool.shortcut ? ` (${tool.shortcut})` : ''}`;
       btn.setAttribute('aria-label', btn.title);
       btn.innerHTML = TOOL_ICONS[tool.id] || tool.label;
-      btn.addEventListener('click', () => this.deps.tools.setActiveTool(tool.id));
+      btn.addEventListener('click', () => {
+        this.closePopover();
+        this.deps.tools.setActiveTool(tool.id);
+      });
       toolGroup.appendChild(btn);
       this._toolButtons.set(tool.id, btn);
     }
     el.appendChild(toolGroup);
     el.appendChild(this._divider());
 
-    // 2. Semantic color swatches
+    // 2a. Mobile-only live Style trigger button (shows active color + thickness dot)
+    this._styleBtn = document.createElement('button');
+    this._styleBtn.type = 'button';
+    this._styleBtn.className = 'icon-btn style-trigger-btn';
+    this._styleBtn.title = 'Ink color & stroke size';
+    this._styleBtn.setAttribute('aria-haspopup', 'true');
+    this._styleBtn.setAttribute('aria-expanded', 'false');
+    this._styleBtn.setAttribute('aria-controls', 'style-popover');
+    this._styleBtn.innerHTML = `<span class="style-trigger-ring" aria-hidden="true"><span class="style-trigger-dot"></span></span>`;
+    this._styleDotEl = /** @type {HTMLElement} */ (this._styleBtn.querySelector('.style-trigger-dot'));
+    this._styleBtn.addEventListener('click', () => this._toggleStylePopover());
+    el.appendChild(this._styleBtn);
+
+    // 2b. Desktop-only inline semantic color swatches
     const colorGroup = document.createElement('div');
-    colorGroup.className = 'toolbar-group';
+    colorGroup.className = 'toolbar-group toolbar-colors';
     colorGroup.style.gap = '5px';
     colorGroup.style.padding = '0 3px';
-    this._colorButtons = new Map();
 
     for (const key of PALETTE_KEYS) {
       const btn = document.createElement('button');
@@ -102,35 +168,34 @@ export class ToolbarUI {
       btn.setAttribute('aria-label', PALETTE_LABELS[key]);
       btn.addEventListener('click', () => this.deps.tools.setColor(key));
       colorGroup.appendChild(btn);
-      this._colorButtons.set(key, btn);
+      this._trackColorBtn(key, btn);
     }
     el.appendChild(colorGroup);
-    el.appendChild(this._divider());
+    el.appendChild(this._divider('desktop-only'));
 
-    // 3. Stroke sizes
+    // 3. Desktop-only inline stroke sizes
     const sizeGroup = document.createElement('div');
-    sizeGroup.className = 'toolbar-group';
-    this._sizeButtons = new Map();
+    sizeGroup.className = 'toolbar-group toolbar-sizes';
 
     for (const size of STROKE_SIZE_KEYS) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'icon-btn size-btn';
       btn.dataset.size = size;
-      btn.title = `Stroke size: ${size.toUpperCase()}`;
+      btn.title = `Stroke size: ${SIZE_LABELS[size]}`;
       btn.setAttribute('aria-label', btn.title);
       const px = SIZE_DOT_PX[size];
-      btn.innerHTML = `<span class="size-dot" style="width:${px}px;height:${px}px"></span>`;
+      btn.innerHTML = `<span class="size-dot" style="width:${px}px;height:${px}px" aria-hidden="true"></span>`;
       btn.addEventListener('click', () => this.deps.tools.setSize(size));
       sizeGroup.appendChild(btn);
-      this._sizeButtons.set(size, btn);
+      this._trackSizeBtn(size, btn);
     }
     el.appendChild(sizeGroup);
     el.appendChild(this._divider());
 
-    // 4. Undo / Redo
+    // 4. Undo / Redo (always visible)
     const historyGroup = document.createElement('div');
-    historyGroup.className = 'toolbar-group';
+    historyGroup.className = 'toolbar-group toolbar-history';
 
     this._undoBtn = document.createElement('button');
     this._undoBtn.type = 'button';
@@ -138,7 +203,10 @@ export class ToolbarUI {
     this._undoBtn.title = 'Undo (Ctrl+Z)';
     this._undoBtn.setAttribute('aria-label', 'Undo');
     this._undoBtn.innerHTML = TOOL_ICONS.undo;
-    this._undoBtn.addEventListener('click', () => this.deps.history.undo());
+    this._undoBtn.addEventListener('click', () => {
+      this.closePopover();
+      this.deps.history.undo();
+    });
 
     this._redoBtn = document.createElement('button');
     this._redoBtn.type = 'button';
@@ -146,16 +214,19 @@ export class ToolbarUI {
     this._redoBtn.title = 'Redo (Ctrl+Shift+Z)';
     this._redoBtn.setAttribute('aria-label', 'Redo');
     this._redoBtn.innerHTML = TOOL_ICONS.redo;
-    this._redoBtn.addEventListener('click', () => this.deps.history.redo());
+    this._redoBtn.addEventListener('click', () => {
+      this.closePopover();
+      this.deps.history.redo();
+    });
 
     historyGroup.appendChild(this._undoBtn);
     historyGroup.appendChild(this._redoBtn);
     el.appendChild(historyGroup);
-    el.appendChild(this._divider());
+    el.appendChild(this._divider('desktop-only'));
 
-    // 5. Whiteboard / Blackboard toggle + Zoom reset
+    // 5. Desktop-only Surface toggle + Zoom stepper (mobile uses Paper popover & pinch-zoom)
     const viewGroup = document.createElement('div');
-    viewGroup.className = 'toolbar-group';
+    viewGroup.className = 'toolbar-group toolbar-view';
 
     this._themeBtn = document.createElement('button');
     this._themeBtn.type = 'button';
@@ -208,9 +279,81 @@ export class ToolbarUI {
     el.appendChild(viewGroup);
   }
 
-  _divider() {
+  _buildStylePopover() {
+    if (!this.stylePopoverEl) return;
+    this.stylePopoverEl.innerHTML = '';
+
+    // Row 1: 6 spacious 36x36px touch-friendly color swatches
+    const colorsRow = document.createElement('div');
+    colorsRow.className = 'style-popover-colors';
+    colorsRow.setAttribute('role', 'group');
+    colorsRow.setAttribute('aria-label', 'Ink color');
+
+    for (const key of PALETTE_KEYS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'style-swatch-btn';
+      btn.dataset.color = key;
+      btn.title = PALETTE_LABELS[key];
+      btn.setAttribute('aria-label', PALETTE_LABELS[key]);
+      btn.innerHTML = `<span class="style-swatch-dot" aria-hidden="true"></span>`;
+      btn.addEventListener('click', () => this.deps.tools.setColor(key));
+      colorsRow.appendChild(btn);
+      this._trackColorBtn(key, btn);
+    }
+
+    // Row 2: 3-column segmented Thin / Med / Bold stroke picker
+    const sizesRow = document.createElement('div');
+    sizesRow.className = 'seg-control';
+    sizesRow.setAttribute('role', 'group');
+    sizesRow.setAttribute('aria-label', 'Stroke size');
+
+    for (const size of STROKE_SIZE_KEYS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'seg-btn';
+      btn.dataset.size = size;
+      btn.title = `Stroke size: ${SIZE_LABELS[size]}`;
+      const px = SIZE_DOT_PX[size];
+      btn.innerHTML = `<span class="style-size-dot" style="width:${px}px;height:${px}px" aria-hidden="true"></span><span>${SIZE_LABELS[size]}</span>`;
+      btn.addEventListener('click', () => this.deps.tools.setSize(size));
+      sizesRow.appendChild(btn);
+      this._trackSizeBtn(size, btn);
+    }
+
+    this.stylePopoverEl.appendChild(colorsRow);
+    this.stylePopoverEl.appendChild(sizesRow);
+
+    document.addEventListener('click', (e) => {
+      if (!this._styleOpen) return;
+      const target = /** @type {Node} */ (e.target);
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+      if (
+        !this._styleBtn.contains(target) &&
+        !this.stylePopoverEl.contains(target) &&
+        !path.includes(this._styleBtn) &&
+        !path.includes(this.stylePopoverEl)
+      ) {
+        this.closePopover();
+      }
+    });
+
+    // Reset popover state if device rotates into desktop width (>720px)
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(max-width: 720px)');
+      const onMqChange = (ev) => {
+        if (!ev.matches) this.closePopover();
+      };
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', onMqChange);
+      }
+    }
+  }
+
+  /** @param {string} [extraClass] */
+  _divider(extraClass = '') {
     const d = document.createElement('div');
-    d.className = 'toolbar-divider';
+    d.className = extraClass ? `toolbar-divider ${extraClass}` : 'toolbar-divider';
     return d;
   }
 
@@ -239,6 +382,9 @@ export class ToolbarUI {
 
   sync() {
     const theme = this.deps.getTheme();
+    const activeColor = this.deps.tools.activeColor;
+    const activeSize = this.deps.tools.activeSize;
+    const activeHex = resolveColor(activeColor, theme);
 
     for (const [id, btn] of this._toolButtons.entries()) {
       const active = id === this.deps.tools.activeToolId;
@@ -246,17 +392,36 @@ export class ToolbarUI {
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
 
-    for (const [key, btn] of this._colorButtons.entries()) {
-      const active = key === this.deps.tools.activeColor;
-      btn.style.setProperty('--swatch-color', resolveColor(key, theme));
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    for (const [key, btns] of this._colorButtons.entries()) {
+      const active = key === activeColor;
+      const hex = resolveColor(key, theme);
+      for (const btn of btns) {
+        btn.style.setProperty('--swatch-color', hex);
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
     }
 
-    for (const [size, btn] of this._sizeButtons.entries()) {
-      const active = size === this.deps.tools.activeSize;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    for (const [size, btns] of this._sizeButtons.entries()) {
+      const active = size === activeSize;
+      for (const btn of btns) {
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+    }
+
+    if (this._styleBtn && this._styleDotEl) {
+      const dotPx = TRIGGER_DOT_PX[activeSize] || TRIGGER_DOT_PX.md;
+      this._styleBtn.style.setProperty('--swatch-color', activeHex);
+      this._styleDotEl.style.width = `${dotPx}px`;
+      this._styleDotEl.style.height = `${dotPx}px`;
+      const styleLabel = `Ink style: ${PALETTE_LABELS[activeColor] || activeColor}, ${SIZE_LABELS[activeSize] || activeSize}`;
+      this._styleBtn.title = styleLabel;
+      this._styleBtn.setAttribute('aria-label', styleLabel);
+    }
+
+    if (this.stylePopoverEl) {
+      this.stylePopoverEl.style.setProperty('--active-ink-color', activeHex);
     }
 
     this._undoBtn.disabled = !this.deps.history.canUndo();
@@ -303,7 +468,9 @@ export class ToolbarUI {
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'icon-btn';
-      editBtn.innerHTML = `${TOOL_ICONS.edit}<span>Edit</span>`;
+      editBtn.title = 'Edit LaTeX';
+      editBtn.setAttribute('aria-label', 'Edit LaTeX');
+      editBtn.innerHTML = `${TOOL_ICONS.edit}<span class="selection-edit-label">Edit</span>`;
       editBtn.addEventListener('click', () => this.deps.onEditSelected());
       this.selectionBarEl.appendChild(editBtn);
       this.selectionBarEl.appendChild(this._divider());
