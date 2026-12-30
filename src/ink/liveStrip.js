@@ -297,7 +297,7 @@ export class MathInkStripUI {
     }
 
     const topAlts = this._alternatives.slice(0, 3);
-    const altsKey = `alts|${Boolean(katex)}|${this._selectedIdx}|${topAlts.map((a) => a.chipDisplay || a.display).join('||')}`;
+    const altsKey = `alts|${Boolean(katex)}|${this._strokeCount > 0 ? 1 : 0}|${this._selectedIdx}|${topAlts.map((a) => a.chipDisplay || a.display).join('||')}`;
     if (altsKey === this._lastAltsKey) {
       this._altsEl.classList.toggle('hidden', this._altsEl.childElementCount <= 1);
       return;
@@ -312,6 +312,7 @@ export class MathInkStripUI {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `ink-alt-pill${i === this._selectedIdx ? ' is-active' : ''}`;
+      btn.title = this._strokeCount > 0 ? 'Lock in & keep writing to append' : 'Switch to this choice';
       btn.innerHTML = html;
       btn.addEventListener('click', () => {
         this._selectedIdx = i;

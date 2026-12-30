@@ -20,7 +20,7 @@ import { LatexOverlay } from './renderer/latexOverlay.js?v=19';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
 import { ToolRegistry } from './tools/toolRegistry.js?v=19';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js?v=19';
+import { createMathInkTool } from './tools/mathInkTool.js?v=23';
 import { createEraserTool } from './tools/eraserTool.js?v=17';
 import { createLatexTool } from './tools/latexTool.js';
 import { createSelectTool } from './tools/selectTool.js?v=19';

@@ -1,5 +1,5 @@
 import { MathInkRecognizer } from '../ink/recognizer.js?v=13';
-import { MathInkStripUI } from '../ink/liveStrip.js?v=19';
+import { MathInkStripUI } from '../ink/liveStrip.js?v=23';
 import {
   computeStrokesBounds,
   computeCommittedPlacement,
@@ -708,6 +708,7 @@ export function createMathInkTool(deps) {
       deps.onToast(next ? 'Auto-place ON (new line places automatically)' : 'Auto-place OFF (tap ✓ to place)');
     },
     onSelectAlternative(alt, idx) {
+      if (committingInFlight) return;
       if (mode.kind === 'idle') {
         swapLastCommitAlternative(alt, idx);
         return;
@@ -722,8 +723,13 @@ export function createMathInkTool(deps) {
       currentChunkDisplay = alt.chipDisplay || alt.display;
       currentDisplayLatex = alt.display;
       currentCommitLatex = alt.commit;
-      syncBar();
-      broadcastLiveDraft();
+      // Lock/commit the chosen chip immediately so subsequent strokes append cleanly
+      // without the recognizer re-evaluating and clobbering the user's choice.
+      const committed = persistCurrentSession({ keepActiveStroke: false, showQuickFix: true });
+      if (!committed) {
+        syncBar();
+        broadcastLiveDraft();
+      }
     },
     onUndoStroke() {
       undoLastInkStroke();
