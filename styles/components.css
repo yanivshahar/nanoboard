@@ -1121,7 +1121,7 @@ body.math-ink-dragging .latex-node {
   left: 0;
   right: 0;
   margin-inline: auto;
-  width: min(840px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+  width: min(640px, calc(100vw - 20px - var(--safe-left) - var(--safe-right)));
   pointer-events: auto;
   user-select: none;
   -webkit-user-select: none;
@@ -1131,8 +1131,8 @@ body.math-ink-dragging .latex-node {
   display: flex;
   align-items: center;
   gap: 5px;
-  min-height: 44px;
-  padding: 4px 6px 4px 10px;
+  min-height: 50px;
+  padding: 6px 8px 6px 12px;
   background: var(--ui-surface-solid);
   border: 1px solid var(--ui-border);
   border-radius: var(--radius-md);
@@ -1151,7 +1151,7 @@ body.math-ink-dragging .latex-node {
 .ink-bar-preview {
   flex: 1;
   min-width: 0;
-  max-height: 70px;
+  max-height: 88px;
   overflow-x: auto;
   overflow-y: auto;
   white-space: nowrap;
@@ -1315,8 +1315,8 @@ body.math-ink-dragging .latex-node {
 }
 
 .ink-alt-pill {
-  padding: 2px 9px;
-  min-height: 28px;
+  padding: 4px 11px;
+  min-height: 34px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--ui-border);
   background: var(--ui-surface-solid);
@@ -1453,20 +1453,33 @@ body.math-ink-active #toast-root {
 @media (max-width: 720px) {
   .ink-bar-dock {
     top: calc(52px + var(--safe-top));
-    width: calc(100vw - 16px - var(--safe-left) - var(--safe-right));
+    width: calc(100vw - 10px - var(--safe-left) - var(--safe-right));
   }
 
   .ink-bar-preview {
-    font-size: 16px;
+    font-size: 17px;
+    max-height: 92px;
   }
 
   .ink-bar-preview .katex {
-    font-size: 0.88em;
+    font-size: 0.92em;
   }
 
   .ink-bar-row {
+    min-height: 52px;
     gap: 4px;
-    padding: 4px 5px 4px 9px;
+    padding: 6px 6px 6px 10px;
+  }
+
+  .ink-alts-strip {
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .ink-alt-pill {
+    min-height: 36px;
+    padding: 5px 12px;
+    font-size: 14.5px;
   }
 
   .ink-icon-btn {
