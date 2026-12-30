@@ -1,5 +1,5 @@
 import { MathInkRecognizer } from '../ink/recognizer.js?v=13';
-import { MathInkStripUI } from '../ink/liveStrip.js?v=13';
+import { MathInkStripUI } from '../ink/liveStrip.js?v=19';
 import {
   computeStrokesBounds,
   computeCommittedPlacement,
@@ -8,8 +8,8 @@ import {
   shouldAutoCommitNewStroke,
 } from '../ink/geometry.js?v=13';
 import { adaptRecognitionAlternatives } from '../ink/mathAst.js?v=13';
-import { isValidKatex } from '../model/latex.js?v=13';
-import { createNodeDragController } from './nodeDrag.js?v=13';
+import { isValidKatex } from '../model/latex.js?v=19';
+import { createNodeDragController } from './nodeDrag.js?v=19';
 import { makeId, round2 } from '../core/id.js';
 
 const RECOGNIZE_DEBOUNCE_MS = 110;

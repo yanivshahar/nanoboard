@@ -1,50 +1,75 @@
 import { createEventBus } from './core/eventBus.js';
-import { Viewport } from './core/viewport.js';
-import { BoardState } from './core/state.js';
-import { HistoryManager } from './core/history.js';
-import { createBoardActions } from './core/actions.js?v=7';
-import { CanvasRenderer } from './renderer/canvasRenderer.js?v=4';
-import { LatexOverlay } from './renderer/latexOverlay.js?v=13';
+import { Viewport } from './core/viewport.js?v=17';
+import { BoardState } from './core/state.js?v=17';
+import { HistoryManager } from './core/history.js?v=17';
+import { createBoardActions } from './core/actions.js?v=19';
+import {
+  THEME_LABELS,
+  nextTheme,
+  normalizeTheme,
+  resolveSurface,
+} from './model/palette.js?v=14';
+import {
+  MAX_PAGES,
+  clampNotebookWheelPan,
+  isNotebookLayout,
+  nextPattern,
+} from './model/notebook.js?v=17';
+import { CanvasRenderer } from './renderer/canvasRenderer.js?v=19';
+import { LatexOverlay } from './renderer/latexOverlay.js?v=19';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js?v=13';
+import { ToolRegistry } from './tools/toolRegistry.js?v=19';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js?v=13';
-import { createEraserTool } from './tools/eraserTool.js';
+import { createMathInkTool } from './tools/mathInkTool.js?v=19';
+import { createEraserTool } from './tools/eraserTool.js?v=17';
 import { createLatexTool } from './tools/latexTool.js';
-import { createSelectTool } from './tools/selectTool.js?v=13';
+import { createSelectTool } from './tools/selectTool.js?v=19';
 import { createPanTool } from './tools/panTool.js';
 import { MqttRelayTransport } from './sync/mqttRelayTransport.js';
 import { BroadcastTransport } from './sync/broadcastTransport.js';
 import { CompositeTransport } from './sync/compositeTransport.js';
-import { SyncEngine } from './sync/syncEngine.js?v=4';
+import { SyncEngine } from './sync/syncEngine.js?v=19';
 import {
   loadTheme,
   saveTheme,
-  loadShowGrid,
-  saveShowGrid,
+  loadDefaultPattern,
+  saveDefaultPattern,
   loadMathInkAutoCommit,
   saveMathInkAutoCommit,
   loadRoomSnapshot,
   saveRoomSnapshot,
   exportBoardJson,
   importBoardJson,
-} from './sync/storage.js?v=7';
-import { ToolbarUI } from './ui/toolbar.js?v=4';
-import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=4';
-import { LatexEditorUI } from './ui/latexEditor.js?v=13';
+} from './sync/storage.js?v=19';
+import { exportBoardLatex, generateLatexDocument } from './export/latexExport.js?v=19';
+import { exportBoardPdf } from './export/pdfExport.js?v=19';
+import { ToolbarUI } from './ui/toolbar.js?v=19';
+import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=19';
+import { PageBarUI } from './ui/pageBar.js?v=17';
+import { LatexEditorUI } from './ui/latexEditor.js?v=19';
 import { showToast } from './ui/toast.js';
+
+const PATTERN_LABELS = {
+  blank: 'Blank',
+  dotted: 'Dotted',
+  lines: 'Lined',
+};
 
 async function bootstrap() {
   const stageEl = /** @type {HTMLElement} */ (document.getElementById('board-stage'));
   const canvasEl = /** @type {HTMLCanvasElement} */ (document.getElementById('board-canvas'));
   const latexLayerEl = /** @type {HTMLElement} */ (document.getElementById('latex-layer'));
   const cursorLayerEl = /** @type {HTMLElement} */ (document.getElementById('cursor-layer'));
+  const pageOverlayLayerEl = /** @type {HTMLElement} */ (document.getElementById('page-overlay-layer'));
   const roomBarEl = /** @type {HTMLElement} */ (document.getElementById('room-bar'));
+  const pageBarEl = /** @type {HTMLElement} */ (document.getElementById('page-bar'));
   const toolbarEl = /** @type {HTMLElement} */ (document.getElementById('toolbar'));
+  const stylePopoverEl = /** @type {HTMLElement | null} */ (document.getElementById('style-popover'));
   const selectionBarEl = /** @type {HTMLElement} */ (document.getElementById('selection-bar'));
   const latexEditorEl = /** @type {HTMLElement} */ (document.getElementById('latex-editor-root'));
   const mathInkStripEl = /** @type {HTMLElement} */ (document.getElementById('math-ink-strip'));
   const modalRootEl = /** @type {HTMLElement} */ (document.getElementById('modal-root'));
+  const printRootEl = /** @type {HTMLElement} */ (document.getElementById('print-root'));
 
   // 1. Core services & centered viewport
   const bus = createEventBus();
@@ -56,21 +81,36 @@ async function bootstrap() {
 
   const state = new BoardState(bus);
   let theme = loadTheme();
-  let showGrid = loadShowGrid();
   let katexLib = null;
   let currentRoomId = '';
+  let userMovedCameraInRoom = false;
+  let lastKnownLayout = state.getConfig().layout;
 
-  function applyTheme(nextTheme) {
-    theme = nextTheme === 'blackboard' ? 'blackboard' : 'whiteboard';
-    document.documentElement.dataset.theme = theme;
+  function syncMetaThemeColor() {
+    const surface = resolveSurface(theme);
+    const isNb = isNotebookLayout(state.getConfig().layout);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'blackboard' ? '#14191f' : '#fafaf9');
+      metaTheme.setAttribute('content', isNb ? surface.deskBg : surface.paperBg);
     }
+  }
+
+  function applyTheme(next) {
+    theme = normalizeTheme(next);
+    document.documentElement.dataset.theme = theme;
+    syncMetaThemeColor();
     saveTheme(theme);
     bus.emit('theme:change', { theme });
   }
+
+  function syncLayoutAttribute() {
+    const cfg = state.getConfig();
+    document.documentElement.dataset.layout = isNotebookLayout(cfg.layout) ? 'notebook' : 'infinite';
+    syncMetaThemeColor();
+  }
+
   applyTheme(theme);
+  syncLayoutAttribute();
 
   // 2. Sync & transport layer (E2EE MQTT-over-WSS relay + local BroadcastChannel)
   const transport = new CompositeTransport([
@@ -83,23 +123,17 @@ async function bootstrap() {
 
   // 3. Renderers & reusable board actions
   let tools = null;
+  let toolbar = null;
+  let roomBar = null;
+  let pageBar = null;
   const getSelectedId = () => (tools ? tools.selectedId : null);
   const setSelectedId = (id) => tools?.setSelectedId(id);
-
-  const actions = createBoardActions({
-    state,
-    history,
-    viewport,
-    getClientId,
-    getSelectedId,
-    setSelectedId,
-  });
 
   const canvasRenderer = new CanvasRenderer(canvasEl, {
     state,
     viewport,
     getTheme: () => theme,
-    getShowGrid: () => showGrid,
+    getConfig: () => state.getConfig(),
     getSelectedId,
   });
 
@@ -112,6 +146,84 @@ async function bootstrap() {
   });
 
   const cursorOverlay = new CursorOverlay(cursorLayerEl, viewport);
+
+  const actions = createBoardActions({
+    state,
+    history,
+    viewport,
+    getClientId,
+    getSelectedId,
+    setSelectedId,
+    getLatexBounds: (id) => latexOverlay.getLatexNodeWorldBounds(id),
+  });
+
+  function resetOrFitView() {
+    const cfg = state.getConfig();
+    if (isNotebookLayout(cfg.layout)) {
+      actions.focusPage(pageBar ? pageBar.getCurrentPageIndex() : 0);
+    } else {
+      viewport.reset();
+    }
+  }
+
+  function selectLayout(layout) {
+    const prev = state.getConfig().layout;
+    actions.setLayout(layout);
+    if (prev !== layout) {
+      if (isNotebookLayout(layout)) {
+        actions.focusPage(0);
+        showToast(`${layout.toUpperCase()} Notebook · Scroll to move, Ctrl+Scroll to zoom`);
+      } else {
+        showToast('Infinite Canvas mode');
+      }
+    }
+  }
+
+  function selectOrientation(orientation) {
+    const prevCfg = state.getConfig();
+    // Capture active page BEFORE updating orientation (stride changes synchronously on config:change)
+    const activePage = pageBar ? pageBar.getCurrentPageIndex() : 0;
+    actions.setOrientation(orientation);
+    if (prevCfg.orientation !== orientation && isNotebookLayout(prevCfg.layout)) {
+      actions.focusPage(activePage);
+      showToast(`${prevCfg.layout.toUpperCase()} ${orientation === 'landscape' ? 'Landscape' : 'Portrait'}`);
+    }
+  }
+
+  function selectPattern(pattern) {
+    actions.setPattern(pattern);
+    saveDefaultPattern(pattern);
+  }
+
+  function addNotebookPage() {
+    const res = actions.addPage();
+    if (!res) {
+      showToast(`Maximum ${MAX_PAGES} pages reached`);
+      return;
+    }
+    showToast(`Added Page ${res.addedIndex + 1}`);
+  }
+
+  function removeLastNotebookPage() {
+    const cfg = state.getConfig();
+    if (!isNotebookLayout(cfg.layout) || cfg.pageCount <= 1) return;
+    const itemCount = actions.getLastPageItemCount();
+    let clearItems = false;
+    if (itemCount > 0) {
+      const ok = confirm(
+        `Page ${cfg.pageCount} has ${itemCount} item${itemCount === 1 ? '' : 's'}. Remove Page ${cfg.pageCount} and clear its items? (Undo restores the cleared items.)`
+      );
+      if (!ok) return;
+      clearItems = true;
+    }
+    const nextCfg = actions.removeLastPage({ clearItems });
+    if (!nextCfg) return;
+    userMovedCameraInRoom = true;
+    actions.focusPage(Math.min(pageBar ? pageBar.getCurrentPageIndex() : 0, nextCfg.pageCount - 1), {
+      preserveScale: true,
+    });
+    showToast(`Removed Page ${nextCfg.pageCount + 1}`);
+  }
 
   // 4. Floating LaTeX editor
   const latexEditor = new LatexEditorUI(latexEditorEl, {
@@ -136,7 +248,6 @@ async function bootstrap() {
   }
 
   // 5. Tools
-  let roomBar = null;
   tools = new ToolRegistry(stageEl, {
     bus,
     viewport,
@@ -148,7 +259,62 @@ async function bootstrap() {
       return selId ? Boolean(latexOverlay.getSelectedHandleHit(selId, wx, wy, viewport.scale)) : false;
     },
     onOpenLatexNode: openExistingLatex,
-    onToggleTheme: () => applyTheme(theme === 'whiteboard' ? 'blackboard' : 'whiteboard'),
+    onToggleTheme: () => {
+      const next = nextTheme(theme);
+      applyTheme(next);
+      showToast(`Surface: ${THEME_LABELS[next]}`);
+    },
+    onCyclePattern: () => {
+      const next = nextPattern(state.getConfig().pattern);
+      selectPattern(next);
+      showToast(`Pattern: ${PATTERN_LABELS[next]}`);
+    },
+    onResetView: resetOrFitView,
+    onPrevPage: () => {
+      if (!isNotebookLayout(state.getConfig().layout)) return;
+      const cur = pageBar ? pageBar.getCurrentPageIndex() : 0;
+      if (cur > 0) {
+        userMovedCameraInRoom = true;
+        actions.jumpToPage(cur - 1);
+      }
+    },
+    onNextPage: () => {
+      const cfg = state.getConfig();
+      if (!isNotebookLayout(cfg.layout)) return;
+      const cur = pageBar ? pageBar.getCurrentPageIndex() : 0;
+      if (cur < cfg.pageCount - 1) {
+        userMovedCameraInRoom = true;
+        actions.jumpToPage(cur + 1);
+      }
+    },
+    onClosePopovers: () => {
+      const a = Boolean(roomBar?.closePopovers());
+      const b = Boolean(pageBar?.closePopover());
+      const c = Boolean(toolbar?.closePopover());
+      return a || b || c;
+    },
+    onOpenShortcuts: () => {
+      roomBar?.closePopovers();
+      pageBar?.closePopover();
+      toolbar?.closePopover();
+      roomBar?.openShortcutsModal();
+    },
+    getNotebookScrollDelta: (dx, dy) => {
+      const cfg = state.getConfig();
+      if (!isNotebookLayout(cfg.layout)) return null;
+      return clampNotebookWheelPan({
+        layout: cfg.layout,
+        orientation: cfg.orientation,
+        pageCount: cfg.pageCount,
+        vpX: viewport.x,
+        vpY: viewport.y,
+        scale: viewport.scale,
+        stageWidth: viewport.stageWidth,
+        stageHeight: viewport.stageHeight,
+        dx,
+        dy,
+      });
+    },
     onDeleteSelected: () => actions.deleteSelected(),
     onCursorMove: (wx, wy) => syncEngine.sendCursor(wx, wy),
   });
@@ -210,15 +376,33 @@ async function bootstrap() {
   tools.register(createPanTool({ viewport, stageEl }));
   tools.setActiveTool('pen');
 
-  // 6. Toolbar & Room Bar UI
-  new ToolbarUI(toolbarEl, selectionBarEl, {
+  // Track manual camera interaction so remote notebook sync doesn't jolt a panned user
+  stageEl.addEventListener('pointerdown', () => {
+    userMovedCameraInRoom = true;
+  });
+  stageEl.addEventListener('wheel', () => {
+    userMovedCameraInRoom = true;
+  });
+
+  // 6. Toolbar, Page Bar & Room Bar UI
+  toolbar = new ToolbarUI(toolbarEl, selectionBarEl, stylePopoverEl, {
     bus,
     tools,
     history,
     viewport,
     state,
     getTheme: () => theme,
-    onToggleTheme: () => applyTheme(theme === 'whiteboard' ? 'blackboard' : 'whiteboard'),
+    getConfig: () => state.getConfig(),
+    onToggleTheme: () => {
+      const next = nextTheme(theme);
+      applyTheme(next);
+      showToast(`Surface: ${THEME_LABELS[next]}`);
+    },
+    onResetView: resetOrFitView,
+    onOpenPopover: () => {
+      roomBar?.closePopovers();
+      pageBar?.closePopover();
+    },
     onEditSelected: () => {
       if (tools.selectedId) openExistingLatex(tools.selectedId);
     },
@@ -227,22 +411,56 @@ async function bootstrap() {
     onRecolorSelected: (color) => actions.recolorSelected(color),
   });
 
+  pageBar = new PageBarUI(pageBarEl, pageOverlayLayerEl, {
+    bus,
+    viewport,
+    getConfig: () => state.getConfig(),
+    onSelectPage: (idx) => {
+      userMovedCameraInRoom = true;
+      actions.jumpToPage(idx);
+    },
+    onAddPage: addNotebookPage,
+    onRemoveLastPage: removeLastNotebookPage,
+    onFitPage: resetOrFitView,
+  });
+
   let saveTimer = null;
+  function flushSave() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    if (currentRoomId) {
+      saveRoomSnapshot(currentRoomId, state);
+    }
+  }
+
   function scheduleSave() {
     if (!currentRoomId) return;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => saveRoomSnapshot(currentRoomId, state), 350);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      saveRoomSnapshot(currentRoomId, state);
+    }, 350);
   }
+
+  window.addEventListener('pagehide', flushSave);
 
   async function enterRoom(roomId, updateHash = true) {
     if (!roomId || roomId === currentRoomId) return;
+    flushSave();
     latexEditor.close();
     mathInkTool.resetForRoom();
+    roomBar?.closePopovers();
+    roomBar?.closeModal();
+    pageBar?.closePopover();
+    toolbar?.closePopover();
     tools.setSelectedId(null);
     cursorOverlay.clear();
     canvasRenderer.clearRemoteDrafts();
     latexOverlay.clearRemoteDrafts();
     history.clear();
+    userMovedCameraInRoom = false;
 
     currentRoomId = roomId;
     if (updateHash) {
@@ -252,7 +470,15 @@ async function bootstrap() {
       }
     }
 
-    state.resetForRoom(loadRoomSnapshot(roomId));
+    const snap = loadRoomSnapshot(roomId);
+    state.resetForRoom(snap.items, snap.config, { pattern: loadDefaultPattern() });
+    lastKnownLayout = state.getConfig().layout;
+    if (isNotebookLayout(lastKnownLayout)) {
+      actions.focusPage(0);
+    } else {
+      viewport.reset();
+    }
+
     bus.emit('room:change', { roomId });
     await syncEngine.joinRoom(roomId);
   }
@@ -260,10 +486,75 @@ async function bootstrap() {
   roomBar = new RoomBarUI(roomBarEl, modalRootEl, {
     bus,
     getRoomId: () => currentRoomId,
-    getShowGrid: () => showGrid,
+    getTheme: () => theme,
+    getConfig: () => state.getConfig(),
+    onSelectTheme: (next) => applyTheme(next),
+    onSelectPattern: (pattern) => selectPattern(pattern),
+    onSelectLayout: (layout) => selectLayout(layout),
+    onSelectOrientation: (orientation) => selectOrientation(orientation),
+    onFitView: resetOrFitView,
     onSwitchRoom: (roomId) => {
       enterRoom(roomId, true);
       showToast(`Joined #${roomId}`);
+    },
+    onExportPdf: async () => {
+      tools.setSelectedId(null);
+      try {
+        const res = await exportBoardPdf({
+          printRoot: printRootEl,
+          roomId: currentRoomId,
+          items: state.getAllActive(),
+          config: state.getConfig(),
+          theme,
+          katex: katexLib,
+          getLatexBounds: (id) => latexOverlay.getLatexNodeWorldBounds(id),
+        });
+        if (res.offPageCount > 0) {
+          showToast(
+            `Print dialog ready (${res.pageCount} page${res.pageCount === 1 ? '' : 's'}; ${res.offPageCount} off-page item${res.offPageCount === 1 ? '' : 's'} omitted)`
+          );
+        }
+      } catch (err) {
+        console.warn('[nanoboard] PDF export failed:', err);
+        showToast('Failed to prepare PDF print view');
+      }
+    },
+    onExportLatex: () => {
+      try {
+        const res = exportBoardLatex({
+          roomId: currentRoomId,
+          items: state.getAllActive(),
+          config: state.getConfig(),
+          theme,
+          katex: katexLib,
+          getLatexBounds: (id) => latexOverlay.getLatexNodeWorldBounds(id),
+          getLatexUnscaledWidth: (id) => latexOverlay.getNodeUnscaledWidth(id),
+        });
+        const suffix = res.offPageCount > 0 ? ` (${res.offPageCount} off-page omitted)` : '';
+        showToast(`Exported ${res.pageCount}-page LaTeX (.tex)${suffix}`);
+      } catch (err) {
+        console.warn('[nanoboard] LaTeX export failed:', err);
+        showToast('Failed to export LaTeX');
+      }
+    },
+    onCopyLatex: async () => {
+      try {
+        const res = generateLatexDocument({
+          roomId: currentRoomId,
+          items: state.getAllActive(),
+          config: state.getConfig(),
+          theme,
+          katex: katexLib,
+          getLatexBounds: (id) => latexOverlay.getLatexNodeWorldBounds(id),
+          getLatexUnscaledWidth: (id) => latexOverlay.getNodeUnscaledWidth(id),
+        });
+        await navigator.clipboard.writeText(res.tex);
+        const suffix = res.offPageCount > 0 ? ` (${res.offPageCount} off-page omitted)` : '';
+        showToast(`Copied ${res.pageCount}-page LaTeX to clipboard${suffix}`);
+      } catch (err) {
+        console.warn('[nanoboard] Copy LaTeX failed:', err);
+        showToast('Clipboard blocked — use Export LaTeX (.tex) instead');
+      }
     },
     onExportJson: () => {
       exportBoardJson(currentRoomId, state);
@@ -271,17 +562,32 @@ async function bootstrap() {
     },
     onImportJson: async (file) => {
       try {
-        const items = await importBoardJson(file);
+        const hadNoItemsBefore = state.getAllActive().length === 0;
+        const { items, config } = await importBoardJson(file);
         const saved = actions.importItems(items);
-        showToast(saved.length ? `Imported ${saved.length} item${saved.length === 1 ? '' : 's'}` : 'No items found in file');
+        if (config) {
+          const cur = state.getConfig();
+          if (!state.hasExplicitConfig() || hadNoItemsBefore) {
+            state.updateConfigLocal(config, getClientId());
+            if (isNotebookLayout(config.layout)) actions.focusPage(0);
+          } else if (
+            isNotebookLayout(cur.layout) &&
+            cur.layout === config.layout &&
+            config.pageCount > cur.pageCount
+          ) {
+            state.updateConfigLocal({ pageCount: config.pageCount }, getClientId());
+          }
+        }
+        showToast(
+          saved.length
+            ? `Imported ${saved.length} item${saved.length === 1 ? '' : 's'}`
+            : config
+              ? 'Imported notebook layout'
+              : 'No items found in file'
+        );
       } catch (err) {
         showToast(err?.message || 'Failed to import JSON');
       }
-    },
-    onToggleGrid: () => {
-      showGrid = !showGrid;
-      saveShowGrid(showGrid);
-      canvasRenderer.markStaticDirty();
     },
     onClearBoard: () => {
       if (actions.clearBoard() > 0) showToast('Board cleared');
@@ -298,6 +604,21 @@ async function bootstrap() {
   bus.on('state:change', ({ source }) => {
     canvasRenderer.markStaticDirty();
     latexOverlay.syncAll(false);
+    if (source !== 'storage') scheduleSave();
+  });
+  bus.on('config:change', ({ source, config }) => {
+    const prevLayout = lastKnownLayout;
+    lastKnownLayout = config.layout;
+    syncLayoutAttribute();
+    canvasRenderer.markStaticDirty();
+    if (
+      source === 'remote' &&
+      !isNotebookLayout(prevLayout) &&
+      isNotebookLayout(config.layout) &&
+      !userMovedCameraInRoom
+    ) {
+      actions.focusPage(0);
+    }
     if (source !== 'storage') scheduleSave();
   });
   bus.on('theme:change', () => {

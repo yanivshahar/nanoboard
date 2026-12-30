@@ -1,5 +1,5 @@
-import { resolveColor } from '../model/palette.js';
-import { renderLatexContent } from '../model/latex.js?v=13';
+import { resolveColor } from '../model/palette.js?v=14';
+import { renderLatexContent } from '../model/latex.js?v=19';
 
 /**
  * Synchronized DOM overlay for crisp, zoom-independent KaTeX math & text+math nodes.

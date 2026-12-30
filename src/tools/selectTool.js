@@ -1,6 +1,6 @@
 import { hitTestStroke, translateStroke } from '../model/geometry.js';
-import { cloneItem } from '../core/state.js';
-import { createNodeDragController } from './nodeDrag.js?v=13';
+import { cloneItem } from '../core/state.js?v=17';
+import { createNodeDragController } from './nodeDrag.js?v=19';
 
 const SYNC_THROTTLE_MS = 75;
 const MIN_LATEX_SCALE = 0.2;

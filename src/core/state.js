@@ -1,3 +1,5 @@
+import { createDefaultBoardConfig, sanitizeBoardConfig } from '../model/notebook.js?v=17';
+
 /**
  * Deep-clone a plain JSON board item.
  * @template T
@@ -30,7 +32,28 @@ export function shouldAcceptItem(existing, incoming) {
 }
 
 /**
- * CRDT-friendly LWW document store for all board items (strokes, LaTeX nodes, and future item types).
+ * Deterministic LWW comparison for room-level BoardConfig.
+ * Unconfigured local defaults (`updatedAt === 0`) always yield to any configured record (`updatedAt > 0`).
+ * @param {import('../model/types.js').BoardConfig | null | undefined} existing
+ * @param {import('../model/types.js').BoardConfig | null | undefined} incoming
+ * @returns {boolean}
+ */
+export function shouldAcceptConfig(existing, incoming) {
+  if (!incoming || typeof incoming !== 'object') return false;
+  const inTs = typeof incoming.updatedAt === 'number' && Number.isFinite(incoming.updatedAt) ? incoming.updatedAt : 0;
+  if (inTs <= 0) return false;
+  if (!existing) return true;
+  const exTs = typeof existing.updatedAt === 'number' && Number.isFinite(existing.updatedAt) ? existing.updatedAt : 0;
+  if (inTs > exTs) return true;
+  if (inTs < exTs) return false;
+  const inBy = String(incoming.updatedBy || '');
+  const exBy = String(existing.updatedBy || '');
+  return inBy > exBy;
+}
+
+/**
+ * CRDT-friendly LWW document store for all board items (strokes, LaTeX nodes)
+ * plus a separate LWW room configuration record (layout, pageCount, pattern).
  */
 export class BoardState {
   /**
@@ -40,6 +63,8 @@ export class BoardState {
     this.bus = bus;
     /** @type {Map<string, import('../model/types.js').BoardItem>} */
     this.items = new Map();
+    /** @type {import('../model/types.js').BoardConfig} */
+    this.config = createDefaultBoardConfig();
     this._lastTimestamp = 0;
   }
 
@@ -51,6 +76,66 @@ export class BoardState {
     const now = Date.now();
     this._lastTimestamp = now > this._lastTimestamp ? now : this._lastTimestamp + 1;
     return this._lastTimestamp;
+  }
+
+  /**
+   * Return a cloned copy of the current room configuration.
+   * @returns {import('../model/types.js').BoardConfig}
+   */
+  getConfig() {
+    return { ...this.config };
+  }
+
+  /**
+   * Whether this room has an explicit persisted or synced configuration.
+   * @returns {boolean}
+   */
+  hasExplicitConfig() {
+    return this.config.updatedAt > 0;
+  }
+
+  /**
+   * Return config suitable for peer sync, or `null` if this room is still on unconfigured defaults.
+   * @returns {import('../model/types.js').BoardConfig | null}
+   */
+  getConfigForSync() {
+    return this.config.updatedAt > 0 ? { ...this.config } : null;
+  }
+
+  /**
+   * Update room configuration locally with a fresh monotonic LWW timestamp.
+   * @param {Partial<Pick<import('../model/types.js').BoardConfig, 'layout' | 'orientation' | 'pageCount' | 'pattern'>>} patch
+   * @param {string} clientId
+   * @returns {import('../model/types.js').BoardConfig}
+   */
+  updateConfigLocal(patch, clientId) {
+    const next = sanitizeBoardConfig({
+      ...this.config,
+      ...patch,
+      updatedAt: this.nextTimestamp(),
+      updatedBy: clientId,
+    });
+    this.config = next;
+    this._emitConfig('local');
+    return { ...this.config };
+  }
+
+  /**
+   * Merge a remote or stored BoardConfig using deterministic LWW rules.
+   * @param {any} incoming
+   * @param {'remote' | 'storage'} [source='remote']
+   * @returns {boolean} true if accepted
+   */
+  applyRemoteConfig(incoming, source = 'remote') {
+    if (!incoming || typeof incoming !== 'object') return false;
+    const sanitized = sanitizeBoardConfig(incoming);
+    if (!shouldAcceptConfig(this.config, sanitized)) return false;
+    this.config = sanitized;
+    if (sanitized.updatedAt > this._lastTimestamp) {
+      this._lastTimestamp = sanitized.updatedAt;
+    }
+    this._emitConfig(source);
+    return true;
   }
 
   /**
@@ -70,7 +155,7 @@ export class BoardState {
   }
 
   /**
-   * Returns all non-deleted items in insertion order.
+   * Returns all non-deleted drawable items in insertion order.
    * @returns {import('../model/types.js').BoardItem[]}
    */
   getAllActive() {
@@ -152,7 +237,7 @@ export class BoardState {
   }
 
   /**
-   * Soft-delete all active items locally.
+   * Soft-delete all active drawable items locally (preserves room config).
    * @param {string} clientId
    * @returns {{ before: import('../model/types.js').BoardItem[], after: import('../model/types.js').BoardItem[] }}
    */
@@ -195,10 +280,12 @@ export class BoardState {
   }
 
   /**
-   * Replace all in-memory items when switching rooms.
-   * @param {import('../model/types.js').BoardItem[]} items
+   * Replace all in-memory items and room configuration when switching rooms.
+   * @param {import('../model/types.js').BoardItem[]} [items=[]]
+   * @param {import('../model/types.js').BoardConfig | null} [config=null]
+   * @param {Partial<import('../model/types.js').BoardConfig>} [defaults]
    */
-  resetForRoom(items = []) {
+  resetForRoom(items = [], config = null, defaults = {}) {
     this.items.clear();
     this._lastTimestamp = 0;
     for (const item of items) {
@@ -210,6 +297,22 @@ export class BoardState {
         }
       }
     }
+
+    if (config && typeof config === 'object') {
+      const sanitized = sanitizeBoardConfig(config);
+      this.config = sanitized;
+      if (sanitized.updatedAt > this._lastTimestamp) {
+        this._lastTimestamp = sanitized.updatedAt;
+      }
+    } else {
+      this.config = createDefaultBoardConfig({
+        ...defaults,
+        updatedAt: 0,
+        updatedBy: '',
+      });
+    }
+
+    this._emitConfig('storage');
     this._emit('storage', this.getAll());
   }
 
@@ -223,6 +326,17 @@ export class BoardState {
       source,
       items,
       changedIds: items.map((i) => i.id),
+    });
+  }
+
+  /**
+   * @param {'local' | 'remote' | 'storage'} source
+   */
+  _emitConfig(source) {
+    if (!this.bus) return;
+    this.bus.emit('config:change', {
+      source,
+      config: { ...this.config },
     });
   }
 }

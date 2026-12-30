@@ -1,0 +1,91 @@
+#print-root {
+  display: none;
+}
+
+@media print {
+  /* Override layout.css full-viewport locking so multi-page notebooks paginate cleanly */
+  html,
+  body {
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: transparent !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Hide all interactive board chrome, canvas, toolbars, modals, and toasts */
+  body > :not(#print-root) {
+    display: none !important;
+  }
+
+  #print-root {
+    display: block !important;
+    position: static !important;
+    overflow: visible !important;
+    margin: 0;
+    padding: 0;
+  }
+
+  .print-page {
+    position: relative;
+    overflow: hidden;
+    margin: 0;
+    padding: 0;
+    page-break-after: always;
+    break-after: page;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .print-page-svg {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: block;
+    z-index: 1;
+  }
+
+  .print-latex-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    overflow: visible;
+    z-index: 2;
+  }
+
+  .print-latex-node {
+    position: absolute;
+    padding: 6px 10px;
+    border: 1.5px solid transparent;
+    transform-origin: 0 0;
+    white-space: nowrap;
+    line-height: 1.45;
+    font-size: 20px;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-latex-node[data-mode="mixed"] {
+    white-space: normal;
+    width: max-content;
+    max-width: 320px;
+    min-width: 48px;
+    overflow-wrap: break-word;
+  }
+
+  .print-latex-node .katex-display {
+    margin: 0.15em 0;
+    text-align: left;
+  }
+}

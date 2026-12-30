@@ -1,5 +1,5 @@
-import { renderLatexContent } from '../model/latex.js?v=13';
-import { resolveColor } from '../model/palette.js';
+import { renderLatexContent } from '../model/latex.js?v=19';
+import { resolveColor } from '../model/palette.js?v=14';
 import { extractNeighborContext } from './mathAst.js?v=13';
 
 const BAR_ICONS = {

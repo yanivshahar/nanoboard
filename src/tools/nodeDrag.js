@@ -1,4 +1,4 @@
-import { cloneItem } from '../core/state.js';
+import { cloneItem } from '../core/state.js?v=17';
 import { round2 } from '../core/id.js';
 
 const DRAG_SYNC_THROTTLE_MS = 75;
