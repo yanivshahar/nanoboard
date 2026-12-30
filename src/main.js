@@ -197,8 +197,6 @@ async function bootstrap() {
       showToast(`Maximum ${MAX_PAGES} pages reached`);
       return;
     }
-    userMovedCameraInRoom = true;
-    actions.focusPage(res.addedIndex, { preserveScale: true });
     showToast(`Added Page ${res.addedIndex + 1}`);
   }
 
