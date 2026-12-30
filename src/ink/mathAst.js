@@ -9,6 +9,8 @@
 
 const TOKEN_RE = /\\(?:begin|end)\{[a-zA-Z*]+\}|\\([a-zA-Z]+|[^a-zA-Z\s])|(\S)/g;
 
+const MATRIX_PAIRS = new Map([['(', ')'], ['[', ']'], ['\\{', '\\}'], ['|', '|']]);
+
 /** Known upright math function words that MathWriting's normalizedLabel spells without `\`. */
 const KNOWN_OPERATORS = [
   'arcsin',
@@ -108,6 +110,21 @@ export function sanitizeLiveLatex(rawLatex, opts = {}) {
   while (matrixDepth > 0) {
     out.push('\\end{matrix}');
     matrixDepth--;
+  }
+
+  // MathWriting uses plain delimiters. Scale only pairs enclosing a whole matrix.
+  if (out.includes('\\begin{matrix}')) {
+    const starts = [];
+    for (let i = 0; i < out.length; i++) {
+      if (out[i] === '\\begin{matrix}') starts.push(i - 1);
+      if (out[i] !== '\\end{matrix}') continue;
+      const start = starts.pop();
+      const close = MATRIX_PAIRS.get(out[start]);
+      if (close && close === out[i + 1] && out[start - 1] !== '\\left') {
+        out[start] = '\\left' + out[start];
+        out[i + 1] = '\\right' + close;
+      }
+    }
   }
 
   // Join tokens with safe spacing between alpha commands and alphanumeric tokens

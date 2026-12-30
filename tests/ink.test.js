@@ -403,3 +403,118 @@ test('orderStrokesSpatially fixes retroactive strokes while preserving fractions
   const mat = [r1c1, r1c2, r2c1, r2c2];
   assert.deepEqual(orderStrokesSpatially(mat), mat);
 });
+
+test('matrix sizing is paired, local to each matrix and identical on preview and commit', () => {
+  const m = '\\begin{matrix}1&2\\\\3&4\\end{matrix}';
+  for (const [left, right] of [['(', ')'], ['[', ']'], ['\\{', '\\}'], ['|', '|']]) {
+    const raw = '(x)+' + left + m + right;
+    const sized = '(x)+\\left' + left + m + '\\right' + right;
+    for (const showSlots of [true, false]) {
+      assert.equal(sanitizeLiveLatex(raw, { showSlots }), sized);
+    }
+    assert.equal(sanitizeLiveLatex(sized), sized);
+  }
+  assert.equal(sanitizeLiveLatex('(' + m + ']'), '(' + m + ']');
+  assert.equal(sanitizeLiveLatex(m), m);
+});
+
+test('tool exit shares pending inference, redo clears restored ink, and room changes cancel placement', async (t) => {
+  const { createMathInkTool } = await import('../src/tools/mathInkTool.js');
+  const { createEventBus } = await import('../src/core/eventBus.js');
+  const { BoardState } = await import('../src/core/state.js');
+  const { HistoryManager } = await import('../src/core/history.js');
+  const bus = createEventBus();
+  const state = new BoardState(bus);
+  const history = new HistoryManager(state, () => 'me', bus);
+  const noop = () => {};
+  const buttons = new Map();
+  const el = {
+    style: {}, classList: { toggle: noop, add: noop, remove: noop },
+    setAttribute: noop, appendChild: noop,
+    querySelector: (id) => ({ ...el, addEventListener: (_, fn) => buttons.set(id, fn) }),
+    addEventListener: noop,
+  };
+  const jobs = [];
+  let reply;
+  const { Worker, document } = globalThis;
+  t.after(() => {
+    if (Worker) globalThis.Worker = Worker;
+    else delete globalThis.Worker;
+    if (document) globalThis.document = document;
+    else delete globalThis.document;
+  });
+  globalThis.document = { body: el, createElement: () => el };
+  globalThis.Worker = class {
+    addEventListener(type, cb) { if (type === 'message') reply = cb; }
+    postMessage(job) { if (job.type === 'recognize') jobs.push(job); }
+  };
+  let ghost, resets = 0;
+  const tool = createMathInkTool({
+    bus, state, viewport: { scale: 1 }, stripRootEl: el,
+    renderer: { setLocalInkDraft: (items) => { ghost = items; } },
+    latexOverlay: { getAllLatexBounds: () => [], setContinuationId: noop,
+      measureNaturalSize: () => ({ w: 20, h: 20 }), flashCommitted: noop },
+    getClientId: () => 'me', getColor: () => 'black', getSize: () => 2,
+    getTheme: () => 'light', getKatex: noop, onToast: noop, onLatexDraft: noop,
+    onResetView: () => resets++, onUndoBoard: () => history.undo(),
+    onCommitLatex(payload) {
+      const saved = state.upsertManyLocal([{ ...payload, type: 'latex', id: 'eq' }], 'me');
+      history.push([null], saved);
+      return saved[0];
+    },
+  });
+  function draw() {
+    tool.onPointerDown({ sx: 0, sy: 0, wx: 0, wy: 0, pressure: 1, originalEvent: { pointerType: 'mouse' } });
+    tool.onPointerMove({ sx: 20, sy: 20, wx: 20, wy: 20, pressure: 1 });
+    tool.onPointerUp();
+  }
+  async function finish(content) {
+    reply({ data: { type: 'result', reqId: jobs.at(-1).reqId,
+      alternatives: [{ raw: content, display: content, commit: content }] } });
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  tool.onActivate();
+  buttons.get('#ink-zoom-reset')();
+  assert.equal(resets, 1);
+  draw();
+  tool.onDeactivate('pen');
+  bus.emit('tool:change', { toolId: 'pen' });
+  assert.equal(jobs.length, 1);
+  await finish('x');
+  assert.equal(state.get('eq').content, 'x');
+  assert.equal(ghost, null);
+
+  tool.onActivate();
+  draw();
+  const placing = tool.commitCurrent();
+  await finish('y');
+  assert.equal(await placing, true);
+  assert.equal(tool.undoLastInkStroke(), true);
+  assert.equal(ghost.length, 1);
+  assert.equal(history.redo(), true);
+  assert.equal(ghost, null);
+  assert.equal(await tool.commitCurrent(), false);
+  assert.equal(history.undoStack.length, 2);
+
+  // A late response for stroke one must never place an incomplete equation.
+  draw();
+  const first = tool.commitCurrent();
+  draw();
+  tool.onDeactivate('pen');
+  await finish('a');
+  assert.equal(await first, false);
+  assert.equal(history.undoStack.length, 2);
+  assert.equal(jobs.at(-1).strokes.length, 2);
+  await finish('ab');
+  assert.equal(state.get('eq').content, 'ab');
+  assert.equal(history.undoStack.length, 3);
+
+  tool.onActivate();
+  draw();
+  tool.onDeactivate('pan');
+  assert.equal(tool.hasActiveInk(), true);
+  bus.emit('tool:change', { toolId: 'pen' });
+  tool.resetForRoom();
+  await finish('z');
+  assert.equal(history.undoStack.length, 3);
+});

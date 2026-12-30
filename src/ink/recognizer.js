@@ -52,7 +52,7 @@ export class MathInkRecognizer {
 
   _ensureWorker() {
     if (this._worker) return this._worker;
-    const workerUrl = new URL('./worker.js?v=13', import.meta.url);
+    const workerUrl = new URL('./worker.js?v=26', import.meta.url);
     const worker = new Worker(workerUrl, { type: 'module' });
     worker.addEventListener('message', (ev) => this._handleMessage(ev.data));
     worker.addEventListener('error', (err) => {

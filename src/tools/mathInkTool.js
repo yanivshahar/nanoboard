@@ -1,5 +1,5 @@
-import { MathInkRecognizer } from '../ink/recognizer.js?v=13';
-import { MathInkStripUI } from '../ink/liveStrip.js?v=23';
+import { MathInkRecognizer } from '../ink/recognizer.js?v=26';
+import { MathInkStripUI } from '../ink/liveStrip.js?v=26';
 import {
   computeStrokesBounds,
   computeCommittedPlacement,
@@ -7,7 +7,7 @@ import {
   findContinuationTarget,
   shouldAutoCommitNewStroke,
 } from '../ink/geometry.js?v=13';
-import { adaptRecognitionAlternatives } from '../ink/mathAst.js?v=13';
+import { adaptRecognitionAlternatives } from '../ink/mathAst.js?v=26';
 import { isValidKatex } from '../model/latex.js?v=19';
 import { createNodeDragController } from './nodeDrag.js?v=19';
 import { makeId, round2 } from '../core/id.js';
@@ -42,6 +42,7 @@ const TOUCH_HINT_KEY = 'nanoboard.mathink.hintShown';
  *   getClientId: () => string,
  *   autoCommit?: boolean,
  *   onAutoCommitChange?: (enabled: boolean) => void,
+ *   onResetView: () => void,
  *   onUndoBoard: () => boolean,
  *   onPushHistory?: (before: Array<import('../model/types.js').BoardItem | null>, after: Array<import('../model/types.js').BoardItem | null>) => void,
  *   onCommitLatex: (payload: {
@@ -80,6 +81,8 @@ export function createMathInkTool(deps) {
   let activeStroke = null;
   let sessionGen = 0;
   let committingInFlight = false;
+  let recognition = null;
+  let restoredCommit = null;
 
   /**
    * Single reference to the most recently committed Math Ink chunk (local RAM only).
@@ -280,8 +283,17 @@ export function createMathInkTool(deps) {
     broadcastLiveDraft();
   }
 
-  function scheduleRecognition() {
+  function invalidateDraft() {
+    sessionGen++;
+    restoredCommit = null;
+    recognition = null;
+    committingInFlight = false;
     if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+
+  function scheduleRecognition() {
+    invalidateDraft();
     if (sessionStrokes.length === 0) {
       needsRecognize = false;
       nearCapNotified = false;
@@ -300,19 +312,25 @@ export function createMathInkTool(deps) {
     needsRecognize = true;
     syncBar();
 
+    debounceTimer = setTimeout(recognizeCurrent, RECOGNIZE_DEBOUNCE_MS);
+  }
+
+  // Preview, explicit commit and tool exit share one request per stroke revision.
+  function recognizeCurrent() {
+    if (recognition) return recognition;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = null;
+    const gen = sessionGen;
     const snapshot = sessionStrokes.map((s) => s.rawPoints.slice());
-    debounceTimer = setTimeout(async () => {
-      debounceTimer = null;
-      try {
-        const res = await recognizer.recognize(snapshot, 8);
-        if (res.stale || sessionStrokes.length === 0) return;
-        applyRecognitionResult(res);
-      } catch (err) {
-        needsRecognize = false;
-        syncBar();
-        deps.onToast(err?.message || 'Math recognition error');
-      }
-    }, RECOGNIZE_DEBOUNCE_MS);
+    recognition = recognizer.recognize(snapshot, 8).then((res) => {
+      if (gen !== sessionGen || res.stale) return;
+      applyRecognitionResult(res);
+    }).catch((err) => {
+      if (gen !== sessionGen) return;
+      applyRecognitionResult({ alternatives: [] });
+      deps.onToast(err?.message || 'Math recognition error');
+    });
+    return recognition;
   }
 
   // --- Commit, Quick-Fix Swap, Clear, & Honest Option-B Undo ---
@@ -377,42 +395,26 @@ export function createMathInkTool(deps) {
 
   async function commitCurrent() {
     if (committingInFlight || sessionStrokes.length === 0) return false;
-    committingInFlight = true;
-    const myGen = sessionGen;
-    const expectedStrokes = sessionStrokes.length;
-
-    try {
-      if (debounceTimer || needsRecognize) {
-        if (debounceTimer) {
-          clearTimeout(debounceTimer);
-          debounceTimer = null;
-        }
-        const snapshot = sessionStrokes.map((s) => s.rawPoints.slice());
-        try {
-          const res = await recognizer.recognize(snapshot, 8);
-          if (myGen !== sessionGen || sessionStrokes.length !== expectedStrokes || !isActiveTool) {
-            return false;
-          }
-          if (res.stale) return false;
-          applyRecognitionResult(res);
-        } catch {
-          needsRecognize = false;
-          syncBar();
-        }
-      }
-
-      if (myGen !== sessionGen || sessionStrokes.length !== expectedStrokes || !isActiveTool) {
-        return false;
-      }
-
-      const committed = Boolean(persistCurrentSession({ keepActiveStroke: false, showQuickFix: true }));
-      if (!committed && sessionStrokes.length > 0) {
-        deps.onToast("Couldn't recognize valid math — keep drawing or clear");
-      }
-      return committed;
-    } finally {
+    const gen = sessionGen;
+    if (needsRecognize) {
+      committingInFlight = true;
+      await recognizeCurrent();
+      if (gen !== sessionGen) return false;
       committingInFlight = false;
     }
+    // Pan keeps the strip visible and the draft live.
+    if ((!isActiveTool && strip.isVisible()) || activeStroke) return false;
+    const saved = persistCurrentSession({ showQuickFix: isActiveTool });
+    if (!isActiveTool) {
+      lastCommit = null;
+      if (!saved) {
+        clearSession(true);
+        deps.onToast('Could not place math. Return to Math Ink and undo to restore it.');
+      }
+    } else if (!saved) {
+      deps.onToast("Couldn't recognize valid math — keep drawing or clear");
+    }
+    return Boolean(saved);
   }
 
   function swapLastCommitAlternative(alt, idx) {
@@ -501,6 +503,7 @@ export function createMathInkTool(deps) {
         !deps.state.get(lc.append.targetId).deleted;
       const strokeColor = appendValid ? lc.append.color : deps.getColor();
 
+      restoredCommit = lc;
       sessionStrokes = lc.strokes.map((pts) => makeDrawStroke(pts, strokeColor));
       mode = { kind: 'drawing', append: appendValid ? lc.append : null };
       currentDisplayLatex = lc.displayLatex;
@@ -522,11 +525,7 @@ export function createMathInkTool(deps) {
 
   /** @param {boolean} [allowUndo=false] */
   function clearSession(allowUndo = false) {
-    sessionGen++;
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
+    invalidateDraft();
     recognizer.cancel();
     needsRecognize = false;
     nearCapNotified = false;
@@ -562,13 +561,10 @@ export function createMathInkTool(deps) {
   function finishAndHide() {
     nodeDrag.cancel();
     activeStroke = null;
-    if (sessionStrokes.length > 0 && (currentCommitLatex || currentDisplayLatex).trim()) {
-      persistCurrentSession({ keepActiveStroke: false, showQuickFix: false });
-    } else {
-      clearSession(false);
-    }
-    lastCommit = null;
     strip.hide();
+    lastCommit = null;
+    if (sessionStrokes.length) void commitCurrent();
+    else clearSession(false);
   }
 
   function openInEditor() {
@@ -698,6 +694,7 @@ export function createMathInkTool(deps) {
 
   const strip = new MathInkStripUI(deps.stripRootEl, {
     viewport: deps.viewport,
+    onResetView: deps.onResetView,
     getTheme: deps.getTheme,
     getColor: deps.getColor,
     getKatex: deps.getKatex,
@@ -754,7 +751,7 @@ export function createMathInkTool(deps) {
   // Prevent zombie bar/ghost-ink when switching `mathink -> pan -> pen`
   deps.bus.on('tool:change', ({ toolId }) => {
     if (toolId === 'mathink' || toolId === 'pan') return;
-    if (!strip.isVisible() && sessionStrokes.length === 0 && !lastCommit) return;
+    if (!strip.isVisible()) return;
     finishAndHide();
   });
 
@@ -765,6 +762,14 @@ export function createMathInkTool(deps) {
 
     for (const it of items) {
       if (!it) continue;
+
+      // Keyboard and toolbar Redo both restore the exact item via local history.
+      if (restoredCommit && source === 'local' && !it.deleted &&
+          it.id === restoredCommit.id && it.content === restoredCommit.content) {
+        lastCommit = restoredCommit;
+        clearSession(false);
+        return;
+      }
 
       if (lastCommit && (source === 'local' || it.id === lastCommit.id)) {
         lastCommit = null;
@@ -778,6 +783,7 @@ export function createMathInkTool(deps) {
           if (sessionStrokes.length > 0) {
             deps.onToast('Equation modified externally — saving as new');
             scheduleRecognition();
+            if (!strip.isVisible()) void commitCurrent();
           }
           shouldRefresh = true;
         }

@@ -1,6 +1,6 @@
 import { renderLatexContent } from '../model/latex.js?v=19';
 import { resolveColor } from '../model/palette.js?v=14';
-import { extractNeighborContext } from './mathAst.js?v=13';
+import { extractNeighborContext } from './mathAst.js?v=26';
 
 const BAR_ICONS = {
   undo: `<svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
@@ -24,6 +24,7 @@ export class MathInkStripUI {
    *   getTheme: () => import('../model/types.js').ThemeMode,
    *   getColor: () => import('../model/types.js').PaletteKey,
    *   getKatex: () => any,
+   *   onResetView: () => void,
    *   autoCommit?: boolean,
    *   onSelectAlternative: (alt: { raw: string, chipDisplay?: string, display: string, commit: string }, idx: number) => void,
    *   onToggleAutoCommit: (next: boolean) => void,
@@ -90,7 +91,7 @@ export class MathInkStripUI {
     this._zoomPill.setAttribute('aria-label', 'Canvas zoom controls');
     this._zoomPill.innerHTML = `
       <button type="button" class="ink-zoom-step" id="ink-zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
-      <button type="button" class="ink-zoom-pct" id="ink-zoom-reset" title="Reset zoom to 100%">100%</button>
+      <button type="button" class="ink-zoom-pct" id="ink-zoom-reset" title="Fit current page or reset zoom">100%</button>
       <button type="button" class="ink-zoom-step" id="ink-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
     `;
     document.body.appendChild(this._zoomPill);
@@ -126,7 +127,7 @@ export class MathInkStripUI {
     };
     this._zoomPill.querySelector('#ink-zoom-out').addEventListener('click', () => zoomCenter(0.8));
     this._zoomPill.querySelector('#ink-zoom-in').addEventListener('click', () => zoomCenter(1.25));
-    this._zoomPctBtn.addEventListener('click', () => this.deps.viewport.reset());
+    this._zoomPctBtn.addEventListener('click', this.deps.onResetView);
   }
 
   show() {
