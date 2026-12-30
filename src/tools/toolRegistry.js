@@ -12,6 +12,13 @@ export class ToolRegistry {
    *   isModalOrEditorOpen: () => boolean,
    *   onOpenLatexNode: (id: string) => void,
    *   onToggleTheme: () => void,
+   *   onCyclePattern?: () => void,
+   *   onResetView?: () => void,
+   *   onPrevPage?: () => void,
+   *   onNextPage?: () => void,
+   *   onClosePopovers?: () => boolean,
+   *   onOpenShortcuts?: () => void,
+   *   getNotebookScrollDelta?: (dx: number, dy: number) => { dx: number, dy: number } | null,
    *   onDeleteSelected: () => void,
    *   onCursorMove: (wx: number, wy: number) => void,
    * }} deps
@@ -167,11 +174,24 @@ export class ToolRegistry {
 
     window.addEventListener('keydown', (e) => this._onKeyDown(e));
     window.addEventListener('keyup', (e) => this._onKeyUp(e));
+    window.addEventListener('blur', () => {
+      if (this._spaceDown || this._tempPanning) {
+        this._spaceDown = false;
+        this._tempPanning = false;
+        this._tempPanPointerId = null;
+        this._updateCursor();
+      }
+      this._pointers.clear();
+      this._isPinching = false;
+    });
   }
 
   /** @param {PointerEvent} e */
   _onPointerDown(e) {
     if (this.deps.isModalOrEditorOpen()) return;
+    if (e.target instanceof Element && e.target.closest('.canvas-add-page-btn')) return;
+    // Dismiss open popovers on canvas tap without drawing a stray dot
+    if (this.deps.onClosePopovers?.()) return;
 
     const rect = this.stageEl.getBoundingClientRect();
     const sx = e.clientX - rect.left;
@@ -327,21 +347,63 @@ export class ToolRegistry {
 
   /** @param {WheelEvent} e */
   _onWheel(e) {
-    if (this.deps.isModalOrEditorOpen()) return;
+    if (this.deps.isModalOrEditorOpen() || this._isPinching) return;
     e.preventDefault();
 
     const rect = this.stageEl.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
-    // Shift + wheel pans horizontally/vertically; otherwise zoom smoothly around cursor
-    if (e.shiftKey && !e.ctrlKey) {
-      this.deps.viewport.panBy(-e.deltaX - e.deltaY, 0);
+    // Normalize line-mode (Firefox/Linux mice) and page-mode wheel deltas to CSS pixels
+    let dx = e.deltaX;
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) {
+      dx *= 33;
+      dy *= 33;
+    } else if (e.deltaMode === 2) {
+      dx *= Math.max(300, rect.width * 0.85);
+      dy *= Math.max(300, rect.height * 0.85);
+    }
+
+    // 1. Ctrl/Cmd + Wheel or Trackpad Pinch (synthesized ctrlKey) => focal-point zoom
+    if (e.ctrlKey || e.metaKey) {
+      const isNotchedWheel = e.deltaMode !== 0 || (Math.abs(dy) >= 48 && Number.isInteger(e.deltaY));
+      const intensity = isNotchedWheel ? 0.0018 : 0.008;
+      const clampedDy = Math.max(-240, Math.min(240, dy));
+      const factor = Math.exp(-clampedDy * intensity);
+      this.deps.viewport.zoomAt(factor, sx, sy);
       return;
     }
 
-    const intensity = e.ctrlKey ? 0.01 : 0.0018;
-    const factor = Math.exp(-e.deltaY * intensity);
+    // Cap per-event scroll magnitude against erratic HID spikes
+    const maxPan = Math.max(300, rect.height * 0.85);
+    const panDx = Math.max(-maxPan, Math.min(maxPan, dx));
+    const panDy = Math.max(-maxPan, Math.min(maxPan, dy));
+
+    // 2. Shift + Wheel => horizontal pan (respecting notebook soft bounds if active)
+    if (e.shiftKey) {
+      const horiz = Math.abs(panDx) >= Math.abs(panDy) ? panDx : panDy;
+      const nb = this.deps.getNotebookScrollDelta?.(-horiz, 0);
+      if (nb) {
+        if (nb.dx !== 0) this.deps.viewport.panBy(nb.dx, 0);
+      } else {
+        this.deps.viewport.panBy(-horiz, 0);
+      }
+      return;
+    }
+
+    // 3. Notebook Mode => scroll pages smoothly (vertical + zoomed horizontal)
+    const nbDelta = this.deps.getNotebookScrollDelta?.(-panDx, -panDy);
+    if (nbDelta) {
+      if (nbDelta.dx !== 0 || nbDelta.dy !== 0) {
+        this.deps.viewport.panBy(nbDelta.dx, nbDelta.dy);
+      }
+      return;
+    }
+
+    // 4. Infinite Canvas => focal-point zoom around cursor
+    const clampedDy = Math.max(-240, Math.min(240, dy));
+    const factor = Math.exp(-clampedDy * 0.0018);
     this.deps.viewport.zoomAt(factor, sx, sy);
   }
 
@@ -368,10 +430,12 @@ export class ToolRegistry {
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
 
-    if (e.code === 'Space' && !e.repeat) {
+    if (e.code === 'Space') {
       e.preventDefault();
-      this._spaceDown = true;
-      this._updateCursor();
+      if (!e.repeat) {
+        this._spaceDown = true;
+        this._updateCursor();
+      }
       return;
     }
 
@@ -391,7 +455,38 @@ export class ToolRegistry {
       return;
     }
 
-    if (mod) return;
+    if (mod && (e.key === '+' || e.key === '=')) {
+      e.preventDefault();
+      this._zoomCenter(1.2);
+      return;
+    }
+
+    if (mod && (e.key === '-' || e.key === '_')) {
+      e.preventDefault();
+      this._zoomCenter(1 / 1.2);
+      return;
+    }
+
+    if (mod && key === '0') {
+      e.preventDefault();
+      if (this.deps.onResetView) this.deps.onResetView();
+      else this.deps.viewport.reset();
+      return;
+    }
+
+    if (e.key === 'PageUp' || (e.altKey && e.key === 'ArrowUp')) {
+      e.preventDefault();
+      this.deps.onPrevPage?.();
+      return;
+    }
+
+    if (e.key === 'PageDown' || (e.altKey && e.key === 'ArrowDown')) {
+      e.preventDefault();
+      this.deps.onNextPage?.();
+      return;
+    }
+
+    if (mod || e.altKey) return;
 
     if (key === 'p' || key === '1') this.setActiveTool('pen');
     else if (key === 'e' || key === '2') this.setActiveTool('eraser');
@@ -399,14 +494,33 @@ export class ToolRegistry {
     else if (key === 'v' || key === '4') this.setActiveTool('select');
     else if (key === 'h' || key === '5') this.setActiveTool('pan');
     else if (key === 'b') this.deps.onToggleTheme();
-    else if (key === '0') this.deps.viewport.reset();
-    else if (key === 'escape') this.setSelectedId(null);
-    else if (key === 'delete' || key === 'backspace') {
+    else if (key === 'g') this.deps.onCyclePattern?.();
+    else if (e.key === '?') this.deps.onOpenShortcuts?.();
+    else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      this._zoomCenter(1.2);
+    } else if (e.key === '-' || e.key === '_') {
+      e.preventDefault();
+      this._zoomCenter(1 / 1.2);
+    } else if (key === '0') {
+      if (this.deps.onResetView) this.deps.onResetView();
+      else this.deps.viewport.reset();
+    } else if (key === 'escape') {
+      if (!this.deps.onClosePopovers?.()) {
+        this.setSelectedId(null);
+      }
+    } else if (key === 'delete' || key === 'backspace') {
       if (this.selectedId) {
         e.preventDefault();
         this.deps.onDeleteSelected();
       }
     }
+  }
+
+  /** @param {number} factor */
+  _zoomCenter(factor) {
+    const vp = this.deps.viewport;
+    vp.zoomAt(factor, vp.stageWidth * 0.5, vp.stageHeight * 0.5);
   }
 
   /** @param {KeyboardEvent} e */

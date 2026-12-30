@@ -98,6 +98,45 @@ export class Viewport {
   }
 
   /**
+   * Frame a world-space rectangle cleanly within the stage, accounting for floating UI chrome.
+   * Width-fits up to `maxScale` (default 1.0), horizontally centered, and vertically centered if it fits
+   * or top-aligned below `topInset` otherwise.
+   * @param {{ x: number, y: number, width: number, height: number }} rect
+   * @param {{ paddingX?: number, topInset?: number, bottomInset?: number, maxScale?: number, preserveScale?: boolean }} [opts]
+   */
+  fitRect(rect, opts = {}) {
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const sw = this.stageWidth || 1;
+    const sh = this.stageHeight || 1;
+    const paddingX = opts.paddingX ?? (sw <= 720 ? 12 : 32);
+    const topInset = opts.topInset ?? (sw <= 720 ? 60 : 72);
+    const bottomInset = opts.bottomInset ?? (sw <= 720 ? 108 : 86);
+    const maxScale = opts.maxScale ?? 1;
+
+    const availW = Math.max(80, sw - paddingX * 2);
+    const availH = Math.max(80, sh - topInset - bottomInset);
+
+    let nextScale = this.scale;
+    if (!opts.preserveScale) {
+      nextScale = Math.min(maxScale, availW / rect.width);
+      nextScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, nextScale));
+    }
+
+    const scaledH = rect.height * nextScale;
+    const centerX = rect.x + rect.width * 0.5;
+
+    this.scale = nextScale;
+    this.x = sw * 0.5 - centerX * nextScale;
+    if (scaledH <= availH) {
+      const centerY = rect.y + rect.height * 0.5;
+      this.y = topInset + availH * 0.5 - centerY * nextScale;
+    } else {
+      this.y = topInset - rect.y * nextScale;
+    }
+    this._notify();
+  }
+
+  /**
    * Reset camera to 100% zoom centered on world (0, 0).
    */
   reset() {

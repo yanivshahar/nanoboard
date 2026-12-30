@@ -1,15 +1,43 @@
 import { createEventBus } from '../src/core/eventBus.js';
-import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js';
-import { BoardState, shouldAcceptItem } from '../src/core/state.js';
-import { HistoryManager } from '../src/core/history.js';
-import { createBoardActions } from '../src/core/actions.js';
+import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js?v=17';
+import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js?v=17';
+import { HistoryManager } from '../src/core/history.js?v=17';
+import { createBoardActions } from '../src/core/actions.js?v=17';
 import {
   thinStrokePoints,
   hitTestStroke,
   translateStroke,
 } from '../src/model/geometry.js';
-import { escapeHtml, renderLatexContent } from '../src/model/latex.js';
-import { resolveColor, resolveStrokeWidth } from '../src/model/palette.js';
+import { escapeHtml, renderLatexContent, tokenizeMixedLatex } from '../src/model/latex.js?v=14';
+import {
+  nextTheme,
+  normalizeTheme,
+  resolveColor,
+  resolveStrokeWidth,
+  resolveSurface,
+} from '../src/model/palette.js?v=14';
+import {
+  MAX_PAGES,
+  PAGE_SPECS,
+  clampNotebookWheelPan,
+  getAllPageRects,
+  getNearestPageIndex,
+  getPageIndexAtPoint,
+  getPageRect,
+  getPageSpec,
+  getVisiblePageIndices,
+  isValidBoardConfig,
+  pageMmToWorld,
+  sanitizeBoardConfig,
+  worldToPageMm,
+} from '../src/model/notebook.js?v=17';
+import {
+  escapeLatexText,
+  generateLatexDocument,
+  sanitizeMathForLatex,
+  stripLatexComments,
+} from '../src/export/latexExport.js?v=17';
+import { exportBoardPdf } from '../src/export/pdfExport.js?v=17';
 import {
   encodeRemainingLength,
   buildPublishPacket,
@@ -328,6 +356,485 @@ export async function runTests() {
     history.undo();
     assert(state.getAllActive().length === 2, 'undo restored deleted duplicate');
   });
+
+  await test('Palette supports whiteboard, yellow pad, and blackboard surfaces', () => {
+    assert(normalizeTheme('yellow') === 'yellow', 'yellow theme accepted');
+    assert(normalizeTheme('bogus') === 'whiteboard', 'unknown theme defaults to whiteboard');
+    assert(nextTheme('whiteboard') === 'yellow', 'whiteboard -> yellow');
+    assert(nextTheme('yellow') === 'blackboard', 'yellow -> blackboard');
+    assert(nextTheme('blackboard') === 'whiteboard', 'blackboard -> whiteboard');
+
+    const yellowSurface = resolveSurface('yellow');
+    assert(yellowSurface.paperBg === '#faf2cf', 'yellow paper hex');
+    assert(yellowSurface.doubleHeaderRule === true, 'yellow legal pad double header rule');
+    assert(resolveColor('amber', 'yellow') !== resolveColor('amber', 'whiteboard'), 'yellow amber darkened for contrast');
+  });
+
+  await test('Notebook geometry computes A4/A5 rects, O(1) page culling, and mm roundtrip', () => {
+    const p0 = getPageRect('a4', 0);
+    const p1 = getPageRect('a4', 1);
+    assert(p0.width === 794 && p0.height === 1123, 'A4 96dpi dimensions');
+    assert(p0.x === -397 && p0.y === 0, 'A4 page 0 centered horizontally at y=0');
+    assert(p1.y === 1123 + PAGE_SPECS.a4.gapPx, 'A4 page 1 offset by height + gap');
+
+    const a5 = getPageRect('a5', 0);
+    assert(a5.width === 559 && a5.height === 794, 'A5 portrait dimensions');
+    const a5Land = getPageRect('a5', 0, 'landscape');
+    assert(a5Land.width === 794 && a5Land.height === 559, 'A5 landscape dimensions (cut A4 width)');
+    const a4LandSpec = getPageSpec('a4', 'landscape');
+    assert(a4LandSpec.widthMm === 297 && a4LandSpec.heightMm === 210, 'A4 landscape mm');
+    const landMm = worldToPageMm('a5', 0, 0, a5Land.height / 2, 'landscape');
+    assertClose(landMm.xMm, 105, 1e-4, 'A5 landscape horizontal center = 105mm');
+    assertClose(landMm.yMm, 74, 1e-4, 'A5 landscape vertical center = 74mm');
+    assert(getAllPageRects('a5', 3).length === 3, '3 A5 pages');
+
+    assert(getPageIndexAtPoint('a4', 3, 0, 500) === 0, 'point on page 0');
+    assert(getPageIndexAtPoint('a4', 3, 0, 1140) === -1, 'point in gap returns -1');
+    assert(getPageIndexAtPoint('a4', 3, 0, 1300) === 1, 'point on page 1');
+    assert(getNearestPageIndex('a4', 3, 1140) === 0 || getNearestPageIndex('a4', 3, 1140) === 1, 'nearest clamped');
+
+    const vis = getVisiblePageIndices('a4', 10, { minX: -500, minY: 1100, maxX: 500, maxY: 2400 });
+    assert(vis.join(',') === '0,1,2', `expected visible pages 0,1,2 got ${vis.join(',')}`);
+
+    const mm = worldToPageMm('a4', 1, 0, p1.y + p1.height / 2);
+    assertClose(mm.xMm, 105, 1e-4, 'A4 horizontal center = 105mm');
+    assertClose(mm.yMm, 148.5, 1e-4, 'A4 vertical center = 148.5mm');
+    const back = pageMmToWorld('a4', 1, mm.xMm, mm.yMm);
+    assertClose(back.wx, 0, 1e-4, 'roundtrip wx');
+    assertClose(back.wy, p1.y + p1.height / 2, 1e-4, 'roundtrip wy');
+
+    const clean = sanitizeBoardConfig({ layout: 'bogus', pattern: 'lines', pageCount: 999 });
+    assert(clean.layout === 'infinite' && clean.pattern === 'lines' && clean.pageCount === MAX_PAGES, 'config sanitized');
+    assert(!isValidBoardConfig([]), 'array rejected by isValidBoardConfig');
+    assert(getPageRect('a4', NaN) === null && getPageRect('a4', Infinity) === null, 'non-finite pageIndex rejected');
+  });
+
+  await test('clampNotebookWheelPan enforces one-way soft bounds and suppresses horizontal drift', () => {
+    // Infinite mode returns null (lets wheel zoom normally)
+    assert(
+      clampNotebookWheelPan({
+        layout: 'infinite',
+        pageCount: 1,
+        vpX: 600,
+        vpY: 400,
+        scale: 1,
+        stageWidth: 1280,
+        stageHeight: 800,
+        dx: 0,
+        dy: -100,
+      }) === null,
+      'infinite returns null'
+    );
+
+    // A4 portrait at 100% on 1280x800: page fits horizontally, overflows vertically
+    // Scrolling down advances Y, suppresses small horizontal trackpad drift
+    const down = clampNotebookWheelPan({
+      layout: 'a4',
+      orientation: 'portrait',
+      pageCount: 2,
+      vpX: 640,
+      vpY: 72,
+      scale: 1,
+      stageWidth: 1280,
+      stageHeight: 800,
+      dx: -5,
+      dy: -100,
+    });
+    assert(down.dx === 0 && down.dy === -100, `expected dx=0 dy=-100, got ${down.dx},${down.dy}`);
+
+    // Scrolling up at top of Page 1 stops cleanly at topPad (72)
+    const atTop = clampNotebookWheelPan({
+      layout: 'a4',
+      orientation: 'portrait',
+      pageCount: 2,
+      vpX: 640,
+      vpY: 72,
+      scale: 1,
+      stageWidth: 1280,
+      stageHeight: 800,
+      dx: 0,
+      dy: 100,
+    });
+    assert(atTop.dy === 0, 'clamped at top of Page 1');
+
+    // One-way: if user manually panned off-page above Page 1 (vpY = 500), wheeling up does not snap, wheeling down moves back smoothly
+    const offPageUp = clampNotebookWheelPan({
+      layout: 'a4',
+      orientation: 'portrait',
+      pageCount: 2,
+      vpX: 640,
+      vpY: 500,
+      scale: 1,
+      stageWidth: 1280,
+      stageHeight: 800,
+      dx: 0,
+      dy: 100,
+    });
+    assert(offPageUp.dy === 0, 'does not push further off-page or snap');
+
+    const offPageReturn = clampNotebookWheelPan({
+      layout: 'a4',
+      orientation: 'portrait',
+      pageCount: 2,
+      vpX: 640,
+      vpY: 500,
+      scale: 1,
+      stageWidth: 1280,
+      stageHeight: 800,
+      dx: 0,
+      dy: -100,
+    });
+    assert(offPageReturn.dy === -100, 'smoothly scrolls back toward pages without snapping');
+
+    // Zoomed-in A4 (200% = 1588px > 1280px): horizontal panning works freely
+    const zoomedPanX = clampNotebookWheelPan({
+      layout: 'a4',
+      orientation: 'portrait',
+      pageCount: 1,
+      vpX: 640,
+      vpY: 72,
+      scale: 2,
+      stageWidth: 1280,
+      stageHeight: 800,
+      dx: -80,
+      dy: 0,
+    });
+    assert(zoomedPanX.dx === -80, 'horizontal pan works when zoomed wider than viewport');
+  });
+
+  await test('BoardState LWW config stays isolated from clearLocal and protects late joiners', () => {
+    const state = new BoardState();
+    assert(!state.hasExplicitConfig() && state.getConfigForSync() === null, 'unconfigured default not broadcast');
+
+    // Unconfigured remote default (updatedAt: 0) is rejected
+    assert(!shouldAcceptConfig(state.getConfig(), { layout: 'a4', pageCount: 2, pattern: 'lines', updatedAt: 0, updatedBy: 'p' }), 'reject updatedAt=0');
+
+    // Configured remote room config accepted immediately
+    const accepted = state.applyRemoteConfig({ layout: 'a4', pageCount: 3, pattern: 'lines', updatedAt: 500, updatedBy: 'peer-a' });
+    assert(accepted && state.getConfig().layout === 'a4' && state.getConfig().pageCount === 3, 'remote config accepted');
+
+    // Add drawable item and clear board -> config MUST remain intact
+    state.upsertLocal({ id: 's1', type: 'stroke', color: 'ink', size: 'md', points: [[0, 100, 0.5]], deleted: false }, 'me');
+    const { after } = state.clearLocal('me');
+    assert(after.length === 1 && state.getAllActive().length === 0, 'drawable cleared');
+    assert(state.getConfig().layout === 'a4' && state.getConfig().pageCount === 3, 'config preserved after clearLocal');
+
+    // Older remote config rejected; tie-breaker accepts higher clientId
+    assert(!state.applyRemoteConfig({ layout: 'infinite', pageCount: 1, pattern: 'blank', updatedAt: 400, updatedBy: 'peer-z' }), 'stale config rejected');
+    assert(state.applyRemoteConfig({ layout: 'a5', pageCount: 2, pattern: 'dotted', updatedAt: 500, updatedBy: 'peer-b' }), 'tie-breaker higher clientId wins');
+  });
+
+  await test('Viewport.fitRect frames A4 cleanly on 375px mobile and 1440px desktop', () => {
+    const vp = new Viewport();
+    const p0 = getPageRect('a4', 0);
+
+    vp.setStageSize(375, 667, true);
+    vp.fitRect(p0);
+    assert(vp.scale < 0.5 && vp.scale >= MIN_SCALE, `mobile A4 fit scale expected <0.5, got ${vp.scale}`);
+    const leftEdge = vp.worldToScreen(p0.x, p0.y);
+    const rightEdge = vp.worldToScreen(p0.right, p0.y);
+    assert(leftEdge.x >= 10 && rightEdge.x <= 365, 'mobile A4 fits horizontally with padding');
+    assert(leftEdge.y >= 56, 'mobile A4 starts below top room bar');
+
+    vp.setStageSize(1440, 900, true);
+    vp.fitRect(p0);
+    assertClose(vp.scale, 1, 1e-6, 'desktop A4 capped at 100% scale');
+    const center = vp.worldToScreen(0, 0);
+    assertClose(center.x, 720, 1e-4, 'desktop A4 centered horizontally');
+  });
+
+  await test('BoardActions manages notebook layout, pattern, adding/removing pages safely', () => {
+    const state = new BoardState();
+    const vp = new Viewport();
+    vp.setStageSize(1200, 800, true);
+    const history = new HistoryManager(state, () => 'me');
+    let selectedId = null;
+    const actions = createBoardActions({
+      state,
+      history,
+      viewport: vp,
+      getClientId: () => 'me',
+      getSelectedId: () => selectedId,
+      setSelectedId: (id) => {
+        selectedId = id;
+      },
+    });
+
+    actions.setLayout('a4');
+    actions.setOrientation('landscape');
+    actions.setPattern('lines');
+    assert(
+      state.getConfig().layout === 'a4' &&
+        state.getConfig().orientation === 'landscape' &&
+        state.getConfig().pattern === 'lines',
+      'layout, orientation & pattern set'
+    );
+    actions.setOrientation('portrait');
+
+    const added = actions.addPage();
+    assert(added && added.addedIndex === 1 && state.getConfig().pageCount === 2, 'added page 2');
+
+    // jumpToPage preserves exact relative spot (localX, localY) and zoom level across pages
+    actions.focusPage(0);
+    vp.zoomAt(1.5, 600, 400);
+    vp.panBy(-60, -240);
+    const p0Rect = getPageRect('a4', 0);
+    const p1Rect = getPageRect('a4', 1);
+    const beforeCenter = vp.screenToWorld(600, 400);
+    const relXBefore = beforeCenter.x - p0Rect.x;
+    const relYBefore = beforeCenter.y - p0Rect.y;
+    const scaleBefore = vp.scale;
+
+    actions.jumpToPage(1);
+    const afterCenter = vp.screenToWorld(600, 400);
+    assertClose(vp.scale, scaleBefore, 1e-6, 'jumpToPage preserves zoom');
+    assertClose(afterCenter.x - p1Rect.x, relXBefore, 1e-4, 'jumpToPage preserves relative X');
+    assertClose(afterCenter.y - p1Rect.y, relYBefore, 1e-4, 'jumpToPage preserves relative Y');
+
+    // Place a stroke strictly on page 2
+    const p1 = getPageRect('a4', 1);
+    state.upsertLocal({ id: 's-p2', type: 'stroke', color: 'blue', size: 'md', points: [[0, p1.y + 100, 0.5], [50, p1.y + 120, 0.5]], deleted: false }, 'me');
+    assert(actions.getLastPageItemCount() === 1, 'detected 1 item on last page');
+
+    actions.removeLastPage({ clearItems: true });
+    assert(state.getConfig().pageCount === 1, 'removed page 2');
+    assert(state.getAllActive().length === 0, 'cleared page 2 item');
+
+    // Undo restores the cleared item cleanly
+    history.undo();
+    assert(state.getAllActive().length === 1, 'undo restored removed page item');
+  });
+
+  await test('LaTeX exporter generates valid multi-page TikZ + notebook preamble and escapes safely', () => {
+    assert(tokenizeMixedLatex('a \\$5 $x^2$ $$y$$').length === 4, 'tokenizeMixedLatex splits cleanly');
+    const escapedBackslashToks = tokenizeMixedLatex('$a\\\\$ and $$unclosed $b$');
+    assert(escapedBackslashToks[0].type === 'inline' && escapedBackslashToks[0].value === 'a\\\\', '\\\\$ closes inline math');
+    assert(escapedBackslashToks.some((t) => t.type === 'text' && t.value.includes('$$unclosed')), 'unclosed $$ stays text');
+
+    assert(escapeLatexText('100% of #1 & a_b {c} ~^\\').includes('100\\%') && escapeLatexText('\\').includes('\\textbackslash{}'), 'escapeLatexText escapes specials');
+    assert(stripLatexComments('x + 1 % comment\n100\\% + y \\\\% strip') === 'x + 1 \n100\\% + y \\\\', 'stripLatexComments preserves \\% and strips \\\\%');
+    assert(sanitizeMathForLatex('\\begin{align*}a&=b\\end{align*}').includes('\\begin{aligned}'), 'align* adapted to aligned');
+    assert(sanitizeMathForLatex('\\begin{split}a&=b\\end{split}').includes('\\begin{aligned}'), 'split adapted to aligned');
+    assert(sanitizeMathForLatex('\\color{#ff00aa}x + α ∈ ℝ').includes('\\color[HTML]{FF00AA}'), 'hex color adapted to xcolor HTML');
+    assert(sanitizeMathForLatex('α ∈ ℝ').includes('\\alpha') && sanitizeMathForLatex('α ∈ ℝ').includes('\\mathbb{R}'), 'Unicode math converted');
+    assert(sanitizeMathForLatex('a = 1 \\\\ b = 2').includes('\\begin{array}'), 'top-level line break wrapped in array');
+    assert(sanitizeMathForLatex('{\\begin{pmatrix}a\\\\b\\end{pmatrix}}').indexOf('\\begin{array}') === -1, 'nested pmatrix \\\\ not wrapped');
+    assert(sanitizeMathForLatex('% only comment\n\n') === '', 'comment-only math sanitizes to empty');
+
+    const p0 = getPageRect('a4', 0);
+    const p1 = getPageRect('a4', 1);
+    const items = [
+      // Multi-point smooth stroke on page 1
+      {
+        id: 's1',
+        type: 'stroke',
+        color: 'blue',
+        size: 'md',
+        points: [
+          [-100, 120, 0.5],
+          [-50, 140, 0.5],
+          [0, 130, 0.5],
+          [60, 160, 0.5],
+        ],
+        deleted: false,
+      },
+      // Single-point dot on page 1
+      {
+        id: 's-dot',
+        type: 'stroke',
+        color: 'red',
+        size: 'lg',
+        points: [[10, 200, 0.5]],
+        deleted: false,
+      },
+      // Boundary-crossing stroke spanning page 1 -> page 2
+      {
+        id: 's-cross',
+        type: 'stroke',
+        color: 'ink',
+        size: 'sm',
+        points: [
+          [0, p0.bottom - 30, 0.5],
+          [0, p1.y + 40, 0.5],
+        ],
+        deleted: false,
+      },
+      // Wild coordinate stroke (must be clipped safely below TeX \maxdimen)
+      {
+        id: 's-wild',
+        type: 'stroke',
+        color: 'green',
+        size: 'sm',
+        points: [
+          [0, 300, 0.5],
+          [100000, 100000, 0.5],
+        ],
+        deleted: false,
+      },
+      // Math node with align* on page 1
+      {
+        id: 'l1',
+        type: 'latex',
+        x: -200,
+        y: 220,
+        content: '\\begin{align*}f(x) &= x^2\\end{align*}',
+        mode: 'math',
+        color: 'ink',
+        scale: 1.2,
+        deleted: false,
+      },
+      // Mixed node with special chars, Unicode, interval starting with [, and broken inline math on page 2
+      {
+        id: 'l2',
+        type: 'latex',
+        x: -180,
+        y: p1.y + 120,
+        content: 'Note: 100% & \\$5 → $x + 1$\n[0, 1] interval\n$$\\int_0^1 t\\,dt$$\nBad: $\\frac{1$',
+        mode: 'mixed',
+        color: 'purple',
+        scale: 1,
+        width: 280,
+        deleted: false,
+      },
+      // Broken pure math node on page 2 -> safe \detokenize fallback
+      {
+        id: 'l-bad',
+        type: 'latex',
+        x: -100,
+        y: p1.y + 300,
+        content: '\\frac{1}{2',
+        mode: 'math',
+        color: 'amber',
+        scale: 1,
+        deleted: false,
+      },
+    ];
+
+    const res = generateLatexDocument({
+      roomId: 'calc-101',
+      items,
+      config: { layout: 'a4', pageCount: 2, pattern: 'lines', updatedAt: 1, updatedBy: 'me' },
+      theme: 'yellow',
+    });
+
+    assert(res.pageCount === 2, '2 pages exported');
+    assert(res.tex.includes('paperwidth=210mm,paperheight=297mm'), 'A4 geometry emitted');
+    assert(res.tex.includes('\\definecolor{nbPaperBg}{HTML}{FAF2CF}'), 'yellow paper color emitted');
+    assert(res.tex.includes('\\pagecolor{nbPaperBg}'), 'pagecolor emitted');
+    assert(res.tex.includes('nbMarginRule'), 'margin rule emitted for lined notebook');
+    assert(res.tex.includes('.. controls ('), 'cubic Bézier curve emitted for smooth stroke');
+    assert(res.tex.includes('\\fill[nbRed]'), 'single-point dot emitted as \\fill circle');
+    assert(res.tex.includes('\\newpage'), 'multipage separator emitted');
+    assert(res.tex.includes('\\begin{aligned}'), 'align* adapted');
+    assert(res.tex.includes('100\\% \\& \\$5'), 'mixed text specials escaped');
+    assert(res.tex.includes('\\\\{}\n[0, 1]'), '\\\\{} guards leading [ on next line');
+    assert(res.tex.includes('$\\rightarrow$'), 'Unicode arrow mapped safely');
+    assert(res.tex.includes('\\texttt{\\textbackslash{}frac\\{1\\}\\{2}'), 'broken unbalanced math escaped safely without \\detokenize');
+    assert(!res.tex.includes('\\detokenize{'), 'no unsafe \\detokenize emitted');
+    assert(!res.tex.includes('100000'), 'wild coordinates clipped away');
+
+    // Empty infinite board should still generate a valid 1-page A4 document
+    const emptyRes = generateLatexDocument({
+      roomId: 'empty',
+      items: [],
+      config: { layout: 'infinite', pageCount: 1, pattern: 'dotted', updatedAt: 0, updatedBy: '' },
+      theme: 'blackboard',
+    });
+    assert(emptyRes.pageCount === 1 && emptyRes.tex.includes('\\definecolor{nbPaperBg}{HTML}{14191F}'), 'blackboard infinite empty export valid');
+    assert(emptyRes.tex.includes('dash pattern=on 0.01mm'), 'dotted pattern macro emitted');
+
+    // Huge infinite canvas board must scale lines safely without degenerate \foreach step
+    const hugeRes = generateLatexDocument({
+      roomId: 'huge',
+      items: [
+        { id: 'h1', type: 'stroke', color: 'ink', size: 'md', points: [[-30000, 0, 0.5], [30000, 20000, 0.5]], deleted: false },
+      ],
+      config: { layout: 'infinite', pageCount: 1, pattern: 'lines', updatedAt: 1, updatedBy: 'me' },
+      theme: 'whiteboard',
+    });
+    assert(hugeRes.pageCount === 1 && hugeRes.tex.includes('paperwidth=297mm,paperheight=210mm'), 'wide infinite auto-fits A4 landscape');
+    // A5 Landscape LaTeX export emits exact 210mm x 148mm geometry
+    const a5LandRes = generateLatexDocument({
+      roomId: 'a5-land',
+      items: [],
+      config: { layout: 'a5', orientation: 'landscape', pageCount: 1, pattern: 'lines', updatedAt: 1, updatedBy: 'me' },
+      theme: 'yellow',
+    });
+    assert(
+      a5LandRes.tex.includes('paperwidth=210mm,paperheight=148mm'),
+      'A5 landscape geometry emitted'
+    );
+  });
+
+  if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+    await test('PDF exporter builds multipage inline-SVG + KaTeX print DOM and cleans up on afterprint', async () => {
+      const printRoot = document.createElement('div');
+      printRoot.id = 'test-print-root';
+      printRoot.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(printRoot);
+
+      const origPrint = window.print;
+      const origTitle = document.title;
+      let printCalls = 0;
+      let snapPageCount = 0;
+      let snapHasYellowRect = false;
+      let snapHasPath = false;
+      let snapHasLatex = false;
+      let snapPageRule = '';
+
+      window.print = () => {
+        printCalls++;
+        const pages = printRoot.querySelectorAll('.print-page');
+        snapPageCount = pages.length;
+        snapHasYellowRect = Boolean(printRoot.querySelector('svg rect[fill="#faf2cf"]'));
+        snapHasPath = Boolean(printRoot.querySelector('svg path[stroke]'));
+        snapHasLatex = Boolean(printRoot.querySelector('.print-latex-node'));
+        snapPageRule = document.getElementById('nanoboard-print-page-style')?.textContent || '';
+      };
+
+      try {
+        const p1 = getPageRect('a4', 1);
+        const mockKatex = {
+          renderToString(expr) {
+            return `<span class="katex">${escapeHtml(expr)}</span>`;
+          },
+        };
+        const res = await exportBoardPdf({
+          printRoot,
+          roomId: 'pdf-test',
+          items: [
+            { id: 's1', type: 'stroke', color: 'blue', size: 'md', points: [[-50, 120, 0.5], [50, 160, 0.5]], deleted: false },
+            { id: 's2', type: 'stroke', color: 'ink', size: 'sm', points: [[0, p1.y + 100, 0.5]], deleted: false },
+            { id: 'l1', type: 'latex', x: -100, y: 200, content: 'x^2 + 1', mode: 'math', color: 'ink', scale: 1, deleted: false },
+          ],
+          config: { layout: 'a4', pageCount: 2, pattern: 'lines', updatedAt: 1, updatedBy: 'me' },
+          theme: 'yellow',
+          katex: mockKatex,
+        });
+
+        assert(res.pageCount === 2, 'exported 2 pages');
+        assert(printCalls === 1, 'window.print invoked once');
+        assert(snapPageCount === 2, `expected 2 .print-page elements, got ${snapPageCount}`);
+        assert(snapHasYellowRect, 'inline SVG foreground yellow rect present');
+        assert(snapHasPath, 'inline SVG vector stroke/rule path present');
+        assert(snapHasLatex, 'KaTeX DOM node present in print layer');
+        assert(snapPageRule.includes('size: 210mm 297mm'), `unexpected @page rule: ${snapPageRule}`);
+        assert(document.title === 'pdf-test-notes', 'temporary PDF filename title set');
+
+        window.dispatchEvent(new Event('afterprint'));
+        await new Promise((r) => setTimeout(r, 420));
+
+        assert(printRoot.innerHTML === '', 'printRoot cleaned after afterprint');
+        assert(!document.getElementById('nanoboard-print-page-style'), 'dynamic @page style removed');
+        assert(document.title === origTitle, 'document.title restored');
+      } finally {
+        window.print = origPrint;
+        document.title = origTitle;
+        printRoot.remove();
+        document.getElementById('nanoboard-print-page-style')?.remove();
+      }
+    });
+  }
 
   return results;
 }
