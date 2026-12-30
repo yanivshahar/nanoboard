@@ -2,7 +2,10 @@ import { isNotebookLayout } from '../model/notebook.js?v=17';
 import { THEME_LABELS, nextTheme } from '../model/palette.js?v=14';
 import { showToast } from './toast.js';
 
+const REPO_URL = 'https://github.com/yanivshahar/nanoboard';
+
 const ICONS = {
+  github: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">  <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>`,
   whiteboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
   yellow: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>`,
   blackboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
@@ -245,8 +248,16 @@ export class RoomBarUI {
     rightPill.appendChild(menuWrap);
     rightPill.appendChild(this._paperEl);
 
-    this.container.appendChild(leftPill);
-    this.container.appendChild(rightPill);
+    const github = document.createElement('a');
+    github.id = 'github-link';
+    github.href = REPO_URL;
+    github.target = '_blank';
+    github.rel = 'noopener noreferrer';
+    github.title = 'View nanoboard on GitHub';
+    github.setAttribute('aria-label', github.title);
+    github.innerHTML = ICONS.github;
+
+    this.container.append(leftPill, github, rightPill);
 
     document.addEventListener('click', (e) => {
       const target = /** @type {Node} */ (e.target);
@@ -515,6 +526,7 @@ export class RoomBarUI {
       addItem('Compact toolbar', compact ? 'On' : 'Off', () => this.deps.onToggleCompactToolbar(), false, 'desktop-only-item');
     }
     addItem('Keyboard shortcuts', '?', () => this._openShortcutsModal());
+    addItem('About nanoboard', '', () => this._openAboutModal());
     addSep();
     addItem(
       'Clear board',
@@ -595,6 +607,22 @@ export class RoomBarUI {
     });
   }
 
+  _openAboutModal() {
+    this._openModalShell('about-title');
+    this.modalRoot.innerHTML = `
+      <div class="modal-card">
+        <h2 id="about-title">About nanoboard</h2>
+        <p>A lightweight math whiteboard and blackboard for phones and computers. Share a room link to draw together, write equations by hand, or type LaTeX and see it rendered live.</p>
+        <p><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">View on GitHub</a>
+          &middot; <a href="${REPO_URL}/commits/" target="_blank" rel="noopener noreferrer">Recent commits</a></p>
+        <div class="modal-actions">
+          <button type="button" class="btn-primary">Close</button>
+        </div>
+      </div>
+    `;
+    this._bindInfoModal();
+  }
+
   _openShortcutsModal() {
     this._openModalShell('shortcuts-modal-title');
     this.modalRoot.innerHTML = `
@@ -615,12 +643,17 @@ export class RoomBarUI {
           <span>Delete selected</span><span class="kbd-hint">Del / Backspace</span>
         </div>
         <div class="modal-actions">
-          <button type="button" class="btn-primary" id="shortcuts-close">Got it</button>
+          <button type="button" class="btn-primary">Got it</button>
         </div>
       </div>
     `;
+    this._bindInfoModal();
+  }
+
+  _bindInfoModal() {
+    if (this._menuEl.contains(this._lastFocusedEl)) this._lastFocusedEl = this._menuBtn;
     const close = () => this._closeModal();
-    const closeBtn = /** @type {HTMLButtonElement} */ (this.modalRoot.querySelector('#shortcuts-close'));
+    const closeBtn = /** @type {HTMLButtonElement} */ (this.modalRoot.querySelector('.btn-primary'));
     closeBtn.addEventListener('click', close);
     this.modalRoot.onclick = (e) => {
       if (e.target === this.modalRoot) close();

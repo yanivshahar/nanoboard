@@ -240,6 +240,10 @@ textarea:focus-visible {
   position: relative;
 }
 
+#room-bar .ui-pill:first-child {
+  min-width: 0;
+}
+
 .brand-mark {
   display: inline-flex;
   align-items: center;
@@ -966,6 +970,10 @@ body.math-ink-dragging .latex-node {
   line-height: 1.45;
 }
 
+.modal-card a {
+  color: var(--accent);
+}
+
 .modal-input {
   width: 100%;
   padding: 9px 11px;
@@ -995,8 +1003,9 @@ body.math-ink-dragging .latex-node {
   font-size: 13px;
 }
 
-/* GitHub Corner Link */
-.github-corner-btn {
+#github-link {
+  margin-left: auto;
+  flex: none;
   width: 36px;
   height: 36px;
   display: inline-flex;
@@ -1013,7 +1022,7 @@ body.math-ink-dragging .latex-node {
   transition: color var(--transition-fast), background-color var(--transition-fast), transform var(--transition-fast);
 }
 
-.github-corner-btn:hover {
+#github-link:hover {
   color: var(--ink-primary);
   transform: scale(1.06);
 }
@@ -1481,10 +1490,6 @@ body.math-ink-dragging .latex-node {
   background: var(--ui-surface-hover);
 }
 
-body.math-ink-active #github-link {
-  display: none !important;
-}
-
 body.math-ink-active #toast-root {
   bottom: calc(108px + var(--safe-bottom));
 }
@@ -1581,6 +1586,10 @@ body.math-ink-active #toast-root {
 }
 
 @media (max-width: 359px) {
+  #github-link {
+    display: none;
+  }
+
   #toolbar .icon-btn {
     min-width: 30px;
     width: 30px;

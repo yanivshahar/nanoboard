@@ -51,7 +51,7 @@ import {
 import { exportBoardLatex, generateLatexDocument } from './export/latexExport.js?v=19';
 import { exportBoardPdf } from './export/pdfExport.js?v=19';
 import { ToolbarUI } from './ui/toolbar.js?v=24';
-import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=24';
+import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=25';
 import { PageBarUI } from './ui/pageBar.js?v=17';
 import { LatexEditorUI } from './ui/latexEditor.js?v=28';
 import { showToast } from './ui/toast.js';
