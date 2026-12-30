@@ -492,13 +492,14 @@ async function inkHarness(t) {
   const { createBoardActions } = await import('../src/core/actions.js');
   const actions = createBoardActions({ state, history, getClientId: () => 'me' });
   const candidates = [];
+  const toasts = [];
   const tool = createMathInkTool({
     bus, state, viewport: { scale: 1 }, stripRootEl: el,
     renderer: { setLocalInkDraft: (items) => { ghost = items; } },
     latexOverlay: { getAllLatexBounds: () => candidates, setContinuationId: noop,
       measureNaturalSize: () => ({ w: 20, h: 20 }), flashCommitted: noop },
     getClientId: () => 'me', getColor: () => 'black', getSize: () => 2,
-    getTheme: () => 'light', getKatex: noop, onToast: noop, onLatexDraft: noop,
+    getTheme: () => 'light', getKatex: noop, onToast: msg => toasts.push(msg), onLatexDraft: noop,
     onResetView: () => resets++, onUndoBoard: () => history.undo(),
     onCommitLatex: actions.commitLatex,
     onOpenLatexEditor(payload, save) { editor = { payload, save }; },
@@ -514,9 +515,15 @@ async function inkHarness(t) {
     await new Promise(resolve => setImmediate(resolve));
   }
   tool.onActivate();
-  return { bus, state, history, tool, buttons, jobs, candidates, draw, finish,
+  return { bus, state, history, tool, buttons, jobs, candidates, toasts, draw, finish,
     get editor() { return editor; }, get ghost() { return ghost; }, get resets() { return resets; } };
 }
+
+test('starting Math Ink by touch shows no popup', async (t) => {
+  const { tool, toasts } = await inkHarness(t);
+  tool.onPointerDown({ sx: 0, sy: 0, wx: 0, wy: 0, pressure: 1, originalEvent: { pointerType: 'touch' } });
+  assert.deepEqual(toasts, []);
+});
 
 test('tool exit shares pending inference, redo clears restored ink, and room changes cancel placement', async (t) => {
   const h = await inkHarness(t);

@@ -251,7 +251,7 @@ export class MathInkStripUI {
           ? `<span class="ink-strip-hint">Recognizing…</span>`
           : `<span class="ink-strip-hint">Couldn’t recognize — keep drawing or clear</span>`;
       } else {
-        this._previewEl.innerHTML = `<span class="ink-strip-hint">Draw math · Hold box to move · Double-tap to edit</span>`;
+        this._previewEl.innerHTML = `<span class="ink-strip-hint">Draw math…</span>`;
       }
     } else {
       const { html } = renderLatexContent(katex, this._displayLatex, 'math');

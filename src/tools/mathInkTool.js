@@ -1,5 +1,5 @@
 import { MathInkRecognizer } from '../ink/recognizer.js?v=27';
-import { MathInkStripUI } from '../ink/liveStrip.js?v=27';
+import { MathInkStripUI } from '../ink/liveStrip.js?v=28';
 import {
   computeStrokesBounds,
   computeCommittedPlacement,
@@ -15,7 +15,6 @@ import { makeId, round2 } from '../core/id.js';
 const RECOGNIZE_DEBOUNCE_MS = 110;
 const HOLD_MOVE_MOUSE_MS = 170;
 const HOLD_MOVE_TOUCH_MS = 210;
-const TOUCH_HINT_KEY = 'nanoboard.mathink.hintShown';
 
 /**
  * Live streaming Math Ink tool (`M`).
@@ -113,13 +112,6 @@ export function createMathInkTool(deps) {
   let isLocalBoardOp = false;
   let nearCapNotified = false;
   let autoCommitEnabled = deps.autoCommit !== false;
-  let touchHintShown = false;
-
-  try {
-    touchHintShown = Boolean(window.sessionStorage?.getItem(TOUCH_HINT_KEY));
-  } catch {
-    touchHintShown = false;
-  }
 
   function makeDrawStroke(rawPoints, color = deps.getColor(), size = deps.getSize(), pressure = 0.5) {
     const id = makeId('ink');
@@ -827,16 +819,6 @@ export function createMathInkTool(deps) {
         isActiveTool = true;
         recognizer.preload();
         strip.show();
-      }
-
-      if (!touchHintShown && ev.originalEvent?.pointerType === 'touch') {
-        touchHintShown = true;
-        try {
-          window.sessionStorage?.setItem(TOUCH_HINT_KEY, '1');
-        } catch {
-          // ignore storage restrictions
-        }
-        deps.onToast('Draw at right edge to continue · Hold box to move · Double-tap to edit');
       }
 
       const pt = /** @type {[number, number]} */ ([round2(ev.wx), round2(ev.wy)]);
