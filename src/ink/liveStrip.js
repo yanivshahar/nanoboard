@@ -39,7 +39,7 @@ export class MathInkStripUI {
     this.deps = deps;
 
     this._visible = false;
-    this._status = { state: 'idle', progress: 0, error: '' };
+    this._status = { state: 'idle', progress: 0, error: '', shortLabel: '' };
     this._displayLatex = '';
     this._alternatives = [];
     this._selectedIdx = 0;
@@ -155,12 +155,13 @@ export class MathInkStripUI {
     this._zoomPctBtn.textContent = `${Math.round(this.deps.viewport.scale * 100)}%`;
   }
 
-  /** @param {{ state: string, progress?: number, error?: string }} info */
+  /** @param {{ state: string, progress?: number, error?: string, shortLabel?: string }} info */
   setModelStatus(info) {
     this._status = {
       state: info.state || 'idle',
       progress: info.progress ?? 0,
       error: info.error || '',
+      shortLabel: info.shortLabel || '',
     };
     if (this._visible) this.render();
   }
@@ -237,14 +238,18 @@ export class MathInkStripUI {
 
   _renderLivePreview(katex) {
     const pct = Math.round((this._status.progress || 0) * 100);
-    const key = `live|${Boolean(katex)}|${this._status.state}|${this._status.state === 'loading' ? pct : ''}|${this._status.error}|${this._strokeCount > 0 ? 1 : 0}|${this._recognizing ? 1 : 0}|${this._displayLatex}`;
+    const label = this._status.shortLabel ? `${this._status.shortLabel} ` : '';
+    const key = `live|${Boolean(katex)}|${this._status.state}|${this._status.state === 'loading' ? `${label}${pct}` : ''}|${this._status.error}|${this._strokeCount > 0 ? 1 : 0}|${this._recognizing ? 1 : 0}|${this._displayLatex}`;
     if (key === this._lastPreviewKey) return;
     this._lastPreviewKey = key;
 
     if (this._status.state === 'error') {
       this._previewEl.innerHTML = `<span class="ink-strip-error">Model error: ${this._escape(this._status.error)}</span>`;
     } else if (this._status.state === 'loading') {
-      this._previewEl.innerHTML = `<span class="ink-strip-hint">Loading math model… ${pct}%</span>`;
+      const loadingText = this._status.shortLabel
+        ? `Loading ${this._escape(this._status.shortLabel)}… ${pct}%`
+        : `Loading math model… ${pct}%`;
+      this._previewEl.innerHTML = `<span class="ink-strip-hint">${loadingText}</span>`;
     } else if (!this._displayLatex) {
       if (this._strokeCount > 0) {
         this._previewEl.innerHTML = this._recognizing

@@ -1,5 +1,11 @@
 import { isNotebookLayout } from '../model/notebook.js?v=17';
 import { THEME_LABELS, nextTheme } from '../model/palette.js?v=14';
+import {
+  INK_MODEL_CACHE_NAME,
+  INK_MODELS,
+  formatModelSize,
+  getInkModel,
+} from '../ink/models.js?v=1';
 import { showToast } from './toast.js';
 
 const REPO_URL = 'https://github.com/yanivshahar/nanoboard';
@@ -80,6 +86,9 @@ export class RoomBarUI {
    *   onExportJson: () => void,
    *   onImportJson: (file: File) => void,
    *   onClearBoard: () => void,
+   *   getInkModelId?: () => string,
+   *   getInkModelStatus?: () => { state: string, progress: number, modelId: string },
+   *   onSelectInkModel?: (modelId: string) => void,
    * }} deps
    */
   constructor(container, modalRoot, deps) {
@@ -525,6 +534,14 @@ export class RoomBarUI {
       const compact = Boolean(this.deps.getCompactToolbar?.());
       addItem('Compact toolbar', compact ? 'On' : 'Off', () => this.deps.onToggleCompactToolbar(), false, 'desktop-only-item');
     }
+    if (this.deps.onSelectInkModel) {
+      const activeModel = getInkModel(this.deps.getInkModelId?.());
+      addItem(
+        'Math Ink model…',
+        `${activeModel.shortLabel} · ${formatModelSize(activeModel.sizeBytes)}`,
+        () => this._openMathInkModelModal()
+      );
+    }
     addItem('Keyboard shortcuts', '?', () => this._openShortcutsModal());
     addItem('About nanoboard', '', () => this._openAboutModal());
     addSep();
@@ -605,6 +622,135 @@ export class RoomBarUI {
       input.focus();
       input.select();
     });
+  }
+
+  _openMathInkModelModal() {
+    this._openModalShell('ink-model-modal-title');
+    this.modalRoot.innerHTML = `
+      <div class="modal-card ink-model-modal">
+        <h2 id="ink-model-modal-title">Math Ink Model</h2>
+        <p>Choose which local handwriting model runs on this device. Models download lazily only when Math Ink (<code>M</code>) is active and stay cached offline.</p>
+        <div class="ink-model-list" id="ink-model-list" role="radiogroup" aria-label="Math Ink recognition models"></div>
+        ${
+          INK_MODELS.length === 1
+            ? '<p class="ink-model-note">Additional model sizes will appear here as they become available.</p>'
+            : ''
+        }
+        <div class="modal-actions ink-model-actions">
+          <button type="button" class="btn-secondary hidden" id="ink-model-clear-cache">Clear offline cache</button>
+          <button type="button" class="btn-primary" id="ink-model-done">Done</button>
+        </div>
+      </div>
+    `;
+
+    const listEl = /** @type {HTMLElement} */ (this.modalRoot.querySelector('#ink-model-list'));
+    const clearCacheBtn = /** @type {HTMLButtonElement} */ (
+      this.modalRoot.querySelector('#ink-model-clear-cache')
+    );
+    const doneBtn = /** @type {HTMLButtonElement} */ (this.modalRoot.querySelector('#ink-model-done'));
+
+    /** @type {Set<string>} */
+    const cachedPaths = new Set();
+
+    const renderList = () => {
+      const selectedId = getInkModel(this.deps.getInkModelId?.()).id;
+      const status = this.deps.getInkModelStatus?.() || { state: 'idle', modelId: selectedId };
+      listEl.innerHTML = '';
+
+      for (const entry of INK_MODELS) {
+        const isSelected = entry.id === selectedId;
+        const isLoaded = isSelected && status.state === 'ready' && status.modelId === entry.id;
+        const isLoading = isSelected && status.state === 'loading' && status.modelId === entry.id;
+        const isCached = cachedPaths.has(entry.weightsPath);
+
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `ink-model-card${isSelected ? ' is-active' : ''}`;
+        card.setAttribute('role', 'radio');
+        card.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+        card.dataset.modelId = entry.id;
+
+        let stateLabel = isCached ? 'Cached offline' : 'Lazy download';
+        if (isLoading) stateLabel = 'Loading…';
+        else if (isLoaded) stateLabel = 'Loaded';
+        else if (isSelected && isCached) stateLabel = 'Selected · Cached';
+        else if (isSelected) stateLabel = 'Selected';
+
+        card.innerHTML = `
+          <div class="ink-model-card-head">
+            <span class="ink-model-name">${this._escapeHtml(entry.name)}</span>
+            <span class="ink-model-badges">
+              <span class="ink-model-badge">${formatModelSize(entry.sizeBytes)}</span>
+              <span class="ink-model-badge">${this._escapeHtml(entry.speedLabel)}</span>
+              <span class="ink-model-badge ink-model-state${isSelected ? ' is-selected' : ''}">${stateLabel}</span>
+            </span>
+          </div>
+          <span class="ink-model-summary">${this._escapeHtml(entry.summary)}</span>
+        `;
+
+        card.addEventListener('click', () => {
+          this.deps.onSelectInkModel?.(entry.id);
+          renderList();
+        });
+        listEl.appendChild(card);
+      }
+    };
+
+    renderList();
+
+    // Inspect Cache API asynchronously (0 network requests) so cached models show offline status.
+    if (typeof caches !== 'undefined') {
+      caches
+        .open(INK_MODEL_CACHE_NAME)
+        .then((cache) => cache.keys())
+        .then((keys) => {
+          if (!this._modalOpen) return;
+          if (keys.length > 0) {
+            clearCacheBtn.classList.remove('hidden');
+            for (const req of keys) {
+              let pathname = req.url;
+              try {
+                pathname = new URL(req.url).pathname;
+              } catch {
+                // Keep raw url fallback
+              }
+              for (const entry of INK_MODELS) {
+                const cleanFile = entry.weightsPath.replace(/^\.\//, '');
+                if (pathname.endsWith(`/${cleanFile}`) || pathname === cleanFile) {
+                  cachedPaths.add(entry.weightsPath);
+                }
+              }
+            }
+            renderList();
+          }
+        })
+        .catch(() => {});
+    }
+
+    clearCacheBtn.addEventListener('click', async () => {
+      if (typeof caches === 'undefined') return;
+      try {
+        await caches.delete(INK_MODEL_CACHE_NAME);
+        cachedPaths.clear();
+        clearCacheBtn.classList.add('hidden');
+        renderList();
+        showToast('Cleared cached Math Ink models');
+      } catch {
+        showToast('Could not clear model cache');
+      }
+    });
+
+    if (this._menuEl.contains(this._lastFocusedEl)) this._lastFocusedEl = this._menuBtn;
+    const close = () => this._closeModal();
+    doneBtn.addEventListener('click', close);
+    this.modalRoot.onclick = (e) => {
+      if (e.target === this.modalRoot) close();
+    };
+    requestAnimationFrame(() => doneBtn.focus());
+  }
+
+  _escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
   _openAboutModal() {

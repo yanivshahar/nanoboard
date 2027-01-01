@@ -1,5 +1,5 @@
-import { MathInkRecognizer } from '../ink/recognizer.js?v=27';
-import { MathInkStripUI } from '../ink/liveStrip.js?v=28';
+import { MathInkRecognizer } from '../ink/recognizer.js?v=28';
+import { MathInkStripUI } from '../ink/liveStrip.js?v=29';
 import {
   computeStrokesBounds,
   computeCommittedPlacement,
@@ -39,6 +39,7 @@ const HOLD_MOVE_TOUCH_MS = 210;
  *   getSize: () => import('../model/types.js').StrokeSize,
  *   getKatex: () => any,
  *   getClientId: () => string,
+ *   modelId?: string,
  *   autoCommit?: boolean,
  *   onAutoCommitChange?: (enabled: boolean) => void,
  *   onResetView: () => void,
@@ -731,6 +732,7 @@ export function createMathInkTool(deps) {
   });
 
   const recognizer = new MathInkRecognizer({
+    modelId: deps.modelId,
     onStatus(info) {
       strip.setModelStatus(info);
     },
@@ -959,6 +961,32 @@ export function createMathInkTool(deps) {
 
     hasActiveInk() {
       return sessionStrokes.length > 0;
+    },
+
+    getModelId() {
+      return recognizer.getModelId();
+    },
+
+    getModelStatus() {
+      return {
+        state: recognizer.status,
+        progress: recognizer.progress,
+        modelId: recognizer.getModelId(),
+      };
+    },
+
+    /**
+     * Switch the selected Math Ink model lazily.
+     * When Math Ink is inactive, updates the preference with 0 bytes loaded.
+     * @param {string} nextModelId
+     * @returns {boolean}
+     */
+    setModel(nextModelId) {
+      const changed = recognizer.setModel(nextModelId, { preload: isActiveTool });
+      if (changed && isActiveTool && sessionStrokes.length > 0) {
+        scheduleRecognition();
+      }
+      return changed;
     },
 
     cancelTapDot,

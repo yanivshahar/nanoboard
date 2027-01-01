@@ -1,18 +1,33 @@
 /**
  * Dedicated ES Module Web Worker for zero-UI-jank local strokes-to-LaTeX recognition.
- * Lazy-loads `./assets/manifest.json` + `./assets/model.bin` on first request.
+ *
+ * Architecture-agnostic & strictly lazy:
+ * - Resolves the selected model from `models.js`.
+ * - Fetches only that model's `manifest.json` + `model.bin` (cached in Cache API by SHA-256).
+ * - Dynamically imports only the matching inference runtime via `runtimes/index.js`.
  */
 
-import { strokesToFeatures } from './features.js';
-import { parseNbinBundle, runInference } from './runtime.js';
-import { ctcPrefixBeamSearch, decodeTokenIds } from './decoder.js';
-import { sanitizeLiveLatex, scoreLatexSyntax } from './mathAst.js?v=27';
-import { orderStrokesSpatially } from './geometry.js?v=13';
+import {
+  DEFAULT_INK_MODEL_ID,
+  INK_MODEL_CACHE_NAME,
+  getInkModel,
+  resolveInkModelId,
+} from './models.js?v=1';
+import { loadRuntimeForArch } from './runtimes/index.js?v=1';
+import { sanitizeLiveLatex } from './mathAst.js?v=27';
 
-/** @type {ReturnType<typeof parseNbinBundle> | null} */
-let model = null;
-/** @type {Promise<ReturnType<typeof parseNbinBundle>> | null} */
+let activeModelId = DEFAULT_INK_MODEL_ID;
+/** @type {string | null} */
+let loadedModelId = null;
+/** @type {any} */
+let loadedModel = null;
+/** @type {any} */
+let loadedRuntime = null;
+/** @type {string | null} */
+let loadingModelId = null;
+/** @type {Promise<{ model: any, runtime: any, modelId: string }> | null} */
 let loadPromise = null;
+let loadEpoch = 0;
 
 async function sha256Hex(arrayBuffer) {
   if (!self.crypto?.subtle) return null;
@@ -25,132 +40,291 @@ async function sha256Hex(arrayBuffer) {
   return hex;
 }
 
-async function ensureModelLoaded() {
-  if (model) return model;
-  if (loadPromise) return loadPromise;
+async function openModelCache() {
+  if (typeof caches === 'undefined') return null;
+  try {
+    return await caches.open(INK_MODEL_CACHE_NAME);
+  } catch {
+    return null;
+  }
+}
 
-  loadPromise = (async () => {
-    const manifestUrl = new URL('./assets/manifest.json', import.meta.url);
+/**
+ * Fetch model weights with optional Cache API persistence and streaming progress.
+ * @param {URL} binUrl
+ * @param {any} manifest
+ * @param {(progress: number) => void} onProgress
+ * @returns {Promise<{ buffer: ArrayBuffer, cached: boolean }>}
+ */
+async function fetchWeightsWithCache(binUrl, manifest, onProgress) {
+  const cache = await openModelCache();
+  const cacheKey = binUrl.href;
 
-    self.postMessage({ type: 'status', state: 'loading', progress: 0.05 });
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit && hit.ok) {
+        const cachedBuf = await hit.arrayBuffer();
+        if (!manifest.sha256) {
+          return { buffer: cachedBuf, cached: true };
+        }
+        const actualSha = await sha256Hex(cachedBuf);
+        if (!actualSha || actualSha === manifest.sha256) {
+          return { buffer: cachedBuf, cached: true };
+        }
+        await cache.delete(cacheKey).catch(() => {});
+      }
+    } catch {
+      // Ignore cache read failures and fall back to network fetch.
+    }
+  }
+
+  const binResp = await fetch(binUrl);
+  if (!binResp.ok) {
+    throw new Error(`Failed to fetch model weights (${binResp.status})`);
+  }
+
+  let arrayBuffer;
+  const totalBytes = Number(binResp.headers.get('content-length') || manifest.byte_len || 0);
+  if (binResp.body && totalBytes > 0) {
+    const reader = binResp.body.getReader();
+    const chunks = [];
+    let received = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.byteLength;
+      onProgress(Math.min(0.92, 0.08 + 0.84 * (received / totalBytes)));
+    }
+    const merged = new Uint8Array(received);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    arrayBuffer = merged.buffer;
+  } else {
+    arrayBuffer = await binResp.arrayBuffer();
+  }
+
+  if (manifest.sha256) {
+    const actualSha = await sha256Hex(arrayBuffer);
+    if (actualSha && actualSha !== manifest.sha256) {
+      throw new Error(
+        `model.bin SHA-256 mismatch (expected ${manifest.sha256.slice(0, 12)}, got ${actualSha.slice(0, 12)})`
+      );
+    }
+  }
+
+  if (cache) {
+    try {
+      await cache.put(
+        cacheKey,
+        new Response(arrayBuffer.slice(0), {
+          headers: { 'content-type': 'application/octet-stream' },
+        })
+      );
+    } catch {
+      // Ignore quota / private-mode cache write errors.
+    }
+  }
+
+  return { buffer: arrayBuffer, cached: false };
+}
+
+function unloadCurrentModel() {
+  loadEpoch++;
+  loadedModel = null;
+  loadedRuntime = null;
+  loadedModelId = null;
+  loadingModelId = null;
+  loadPromise = null;
+}
+
+/**
+ * Lazily load the requested model + its architecture-specific runtime.
+ * @param {string | null | undefined} requestedModelId
+ */
+async function ensureModelLoaded(requestedModelId) {
+  const targetId = resolveInkModelId(requestedModelId || activeModelId);
+  activeModelId = targetId;
+
+  if (loadedModel && loadedRuntime && loadedModelId === targetId) {
+    return { model: loadedModel, runtime: loadedRuntime, modelId: targetId };
+  }
+  if (loadPromise && loadingModelId === targetId) {
+    return loadPromise;
+  }
+
+  unloadCurrentModel();
+  const myEpoch = loadEpoch;
+  loadingModelId = targetId;
+  const entry = getInkModel(targetId);
+
+  const pending = (async () => {
+    const manifestUrl = new URL(entry.manifestPath, import.meta.url);
+    self.postMessage({
+      type: 'status',
+      state: 'loading',
+      progress: 0.05,
+      modelId: targetId,
+      modelName: entry.name,
+      shortLabel: entry.shortLabel,
+    });
 
     const manifestResp = await fetch(manifestUrl, { cache: 'no-cache' });
     if (!manifestResp.ok) {
-      throw new Error(`Failed to fetch manifest.json (${manifestResp.status})`);
+      throw new Error(`Failed to fetch manifest.json for ${entry.name} (${manifestResp.status})`);
     }
     const manifest = await manifestResp.json();
+    const archType = manifest.arch?.type || entry.archType;
 
-    // Content-hash query string guarantees browser cache never pairs a new manifest with an old model.bin
+    // Load only the matching inference runtime module (0 KB for unused architectures).
+    const runtime = await loadRuntimeForArch(archType);
+
+    // Content-hash query string guarantees browser cache never pairs a new manifest with old weights.
     const ver = manifest.sha256 ? `?v=${manifest.sha256.slice(0, 8)}` : '';
-    const binUrl = new URL(`./assets/model.bin${ver}`, import.meta.url);
-    const binResp = await fetch(binUrl);
-    if (!binResp.ok) {
-      throw new Error(`Failed to fetch model.bin (${binResp.status})`);
+    const binUrl = new URL(`${entry.weightsPath}${ver}`, import.meta.url);
+    const { buffer, cached } = await fetchWeightsWithCache(binUrl, manifest, (progress) => {
+      if (myEpoch !== loadEpoch) return;
+      self.postMessage({
+        type: 'status',
+        state: 'loading',
+        progress,
+        modelId: targetId,
+        modelName: entry.name,
+        shortLabel: entry.shortLabel,
+      });
+    });
+
+    const parsedModel = runtime.parseModel(buffer, manifest);
+
+    if (myEpoch !== loadEpoch) {
+      // Another `setModel` superseded this load while weights were downloading.
+      return ensureModelLoaded(activeModelId);
     }
 
-    let arrayBuffer;
-    const totalBytes = Number(binResp.headers.get('content-length') || manifest.byte_len || 0);
-    if (binResp.body && totalBytes > 0) {
-      const reader = binResp.body.getReader();
-      const chunks = [];
-      let received = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        received += value.byteLength;
-        self.postMessage({
-          type: 'status',
-          state: 'loading',
-          progress: Math.min(0.92, 0.05 + 0.87 * (received / totalBytes)),
-        });
-      }
-      const merged = new Uint8Array(received);
-      let offset = 0;
-      for (const c of chunks) {
-        merged.set(c, offset);
-        offset += c.byteLength;
-      }
-      arrayBuffer = merged.buffer;
-    } else {
-      arrayBuffer = await binResp.arrayBuffer();
-    }
+    loadedModel = parsedModel;
+    loadedRuntime = runtime;
+    loadedModelId = targetId;
+    loadingModelId = null;
+    loadPromise = null;
 
-    if (manifest.sha256) {
-      const actualSha = await sha256Hex(arrayBuffer);
-      if (actualSha && actualSha !== manifest.sha256) {
-        throw new Error(`model.bin SHA-256 mismatch (expected ${manifest.sha256.slice(0, 12)}, got ${actualSha.slice(0, 12)})`);
-      }
-    }
-
-    model = parseNbinBundle(arrayBuffer, manifest);
     self.postMessage({
       type: 'status',
       state: 'ready',
       progress: 1,
-      vocabSize: manifest.vocab.length,
-      byteLen: arrayBuffer.byteLength,
+      modelId: targetId,
+      modelName: entry.name,
+      shortLabel: entry.shortLabel,
+      archType,
+      vocabSize: manifest.vocab?.length || 0,
+      byteLen: buffer.byteLength,
+      cached,
     });
-    return model;
+    return { model: loadedModel, runtime: loadedRuntime, modelId: targetId };
   })().catch((err) => {
-    loadPromise = null;
-    self.postMessage({ type: 'status', state: 'error', error: err?.message || String(err) });
+    if (myEpoch === loadEpoch) {
+      loadPromise = null;
+      loadingModelId = null;
+      self.postMessage({
+        type: 'status',
+        state: 'error',
+        modelId: targetId,
+        modelName: entry.name,
+        shortLabel: entry.shortLabel,
+        error: err?.message || String(err),
+      });
+    }
     throw err;
   });
 
-  return loadPromise;
+  loadPromise = pending;
+  return pending;
 }
 
 self.addEventListener('message', async (ev) => {
   const msg = ev.data;
   if (!msg || typeof msg !== 'object') return;
 
+  if (msg.type === 'setModel') {
+    const nextId = resolveInkModelId(msg.modelId);
+    const entry = getInkModel(nextId);
+    if (nextId !== loadedModelId && nextId !== loadingModelId) {
+      unloadCurrentModel();
+      activeModelId = nextId;
+    } else {
+      activeModelId = nextId;
+    }
+
+    if (msg.preload) {
+      try {
+        await ensureModelLoaded(nextId);
+      } catch {
+        // Status error already posted.
+      }
+    } else {
+      const alreadyReady = Boolean(loadedModel && loadedModelId === nextId);
+      self.postMessage({
+        type: 'status',
+        state: alreadyReady ? 'ready' : 'idle',
+        progress: alreadyReady ? 1 : 0,
+        modelId: nextId,
+        modelName: entry.name,
+        shortLabel: entry.shortLabel,
+      });
+    }
+    return;
+  }
+
   if (msg.type === 'preload') {
     try {
-      await ensureModelLoaded();
+      await ensureModelLoaded(msg.modelId);
     } catch {
-      // status error already posted
+      // Status error already posted.
     }
+    return;
+  }
+
+  if (msg.type === 'clearCache') {
+    let ok = false;
+    if (typeof caches !== 'undefined') {
+      try {
+        ok = await caches.delete(INK_MODEL_CACHE_NAME);
+      } catch {
+        ok = false;
+      }
+    }
+    self.postMessage({ type: 'cacheCleared', reqId: msg.reqId, ok });
     return;
   }
 
   if (msg.type === 'recognize') {
     const reqId = msg.reqId;
     try {
-      const m = await ensureModelLoaded();
+      const { model, runtime, modelId } = await ensureModelLoaded(msg.modelId);
       const t0 = performance.now();
       const strokes = msg.strokes || [];
       if (strokes.length === 0) {
         self.postMessage({
           type: 'result',
           reqId,
+          modelId,
           rawLatex: '',
           displayLatex: '',
           commitLatex: '',
           alternatives: [],
           latencyMs: 0,
           pointCount: 0,
-          maxPoints: m.features?.max_points || 512,
+          maxPoints: model.features?.max_points || 512,
         });
         return;
       }
 
-      const orderedStrokes = orderStrokesSpatially(strokes);
-      const { data: feats, length } = strokesToFeatures(orderedStrokes, m.features);
-      const maxPoints = m.features?.max_points || 512;
-      const { logits, tOut, vocabSize } = runInference(m, feats, length);
-      const beamWidth = Math.max(1, Math.min(10, msg.beamWidth || 8));
-      const beams = ctcPrefixBeamSearch(logits, tOut, vocabSize, beamWidth, m.blankId);
-
-      // Re-rank beams with structural LaTeX syntax scoring so valid math (`X_{1}`)
-      // beats broken CTC outputs (`\overline_{1}`), then deduplicate.
-      const ranked = beams
-        .map((b) => {
-          const raw = decodeTokenIds(b.ids, m.vocab);
-          const syntaxPenalty = scoreLatexSyntax(raw);
-          return { raw, logProb: b.logProb, rankScore: b.logProb + syntaxPenalty };
-        })
-        .sort((a, b) => b.rankScore - a.rankScore);
+      const { ranked, pointCount, maxPoints } = runtime.recognize(model, strokes, {
+        beamWidth: msg.beamWidth || 8,
+      });
 
       const seen = new Set();
       const alternatives = [];
@@ -159,7 +333,12 @@ self.addEventListener('message', async (ev) => {
         const cleanCommit = sanitizeLiveLatex(item.raw, { showSlots: false, prettifyOps: true });
         if (!display || seen.has(display)) continue;
         seen.add(display);
-        alternatives.push({ raw: item.raw, display, commit: cleanCommit || display, logProb: item.logProb });
+        alternatives.push({
+          raw: item.raw,
+          display,
+          commit: cleanCommit || display,
+          logProb: item.logProb,
+        });
         if (alternatives.length >= 6) break;
       }
 
@@ -169,12 +348,13 @@ self.addEventListener('message', async (ev) => {
       self.postMessage({
         type: 'result',
         reqId,
+        modelId,
         rawLatex: top.raw,
         displayLatex: top.display,
         commitLatex: top.commit,
         alternatives,
         latencyMs,
-        pointCount: length,
+        pointCount,
         maxPoints,
       });
     } catch (err) {

@@ -5,6 +5,15 @@ import path from 'node:path';
 
 import { strokesToFeatures } from '../src/ink/features.js';
 import { parseNbinBundle, runInference } from '../src/ink/runtime.js';
+import {
+  DEFAULT_INK_MODEL_ID,
+  INK_MODELS,
+  formatModelSize,
+  getInkModel,
+  resolveInkModelId,
+} from '../src/ink/models.js';
+import { SUPPORTED_ARCH_TYPES, loadRuntimeForArch } from '../src/ink/runtimes/index.js';
+import { MathInkRecognizer } from '../src/ink/recognizer.js';
 import { ctcGreedyDecode, ctcPrefixBeamSearch, decodeTokenIds } from '../src/ink/decoder.js';
 import {
   sanitizeLiveLatex,
@@ -720,4 +729,77 @@ test('Escape handled by the editor leaves the draft intact, board Escape still c
   assert.equal(h.tool.hasActiveInk(), true);
   ToolRegistry.prototype._onKeyDown.call(registry, { key: 'Escape', defaultPrevented: false });
   assert.equal(h.tool.hasActiveInk(), false);
+});
+
+test('model catalog entries have valid assets and supported runtimes', async () => {
+  assert.ok(INK_MODELS.length >= 1);
+  assert.equal(resolveInkModelId('nonexistent-model'), DEFAULT_INK_MODEL_ID);
+  assert.equal(formatModelSize(3018648), '2.9 MB');
+  assert.equal(formatModelSize(512 * 1024), '512 KB');
+
+  for (const entry of INK_MODELS) {
+    assert.ok(SUPPORTED_ARCH_TYPES.includes(entry.archType), `Unsupported archType ${entry.archType}`);
+    const manifestPath = path.resolve('src/ink', entry.manifestPath);
+    const weightsPath = path.resolve('src/ink', entry.weightsPath);
+    assert.ok(fs.existsSync(manifestPath), `Missing manifest for ${entry.id}: ${manifestPath}`);
+    assert.ok(fs.existsSync(weightsPath), `Missing weights for ${entry.id}: ${weightsPath}`);
+
+    const runtime = await loadRuntimeForArch(entry.archType);
+    assert.equal(runtime.ARCH_TYPE, entry.archType);
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const rawBuf = fs.readFileSync(weightsPath);
+    const arrayBuffer = rawBuf.buffer.slice(rawBuf.byteOffset, rawBuf.byteOffset + rawBuf.byteLength);
+    const parsed = runtime.parseModel(arrayBuffer, manifest);
+    const res = runtime.recognize(parsed, [[[0, 0], [30, 0]], [[0, 10], [30, 10]]], { beamWidth: 4 });
+    assert.ok(res.ranked.length >= 1 && res.pointCount > 0);
+  }
+
+  await assert.rejects(() => loadRuntimeForArch('UnknownFutureArch'), /Unsupported Math Ink model architecture/);
+});
+
+test('MathInkRecognizer.setModel stays strictly lazy when idle and propagates modelId on preload/recognize', (t) => {
+  let spawned = 0;
+  const posted = [];
+  const statuses = [];
+  const { Worker } = globalThis;
+  t.after(() => {
+    if (Worker) globalThis.Worker = Worker;
+    else delete globalThis.Worker;
+  });
+  globalThis.Worker = class {
+    constructor() {
+      spawned++;
+    }
+    addEventListener() {}
+    postMessage(msg) {
+      posted.push(msg);
+    }
+    terminate() {}
+  };
+
+  const rec = new MathInkRecognizer({
+    modelId: DEFAULT_INK_MODEL_ID,
+    onStatus: (s) => statuses.push(s),
+  });
+
+  // Changing or re-setting model while idle without preload must spawn ZERO workers.
+  assert.equal(rec.getModelId(), DEFAULT_INK_MODEL_ID);
+  assert.equal(rec.setModel(DEFAULT_INK_MODEL_ID, { preload: false }), false);
+  rec._modelId = 'other-model-id';
+  assert.equal(rec.setModel(DEFAULT_INK_MODEL_ID, { preload: false }), true);
+  assert.equal(spawned, 0);
+  assert.equal(posted.length, 0);
+
+  // Explicit preload spawns Worker once and sends modelId.
+  rec.preload();
+  assert.equal(spawned, 1);
+  assert.deepEqual(posted[0], { type: 'preload', modelId: DEFAULT_INK_MODEL_ID });
+  assert.equal(getInkModel(rec.getModelId()).id, DEFAULT_INK_MODEL_ID);
+
+  // Force-simulating a distinct model ID switch after Worker exists posts setModel cleanly.
+  rec._modelId = 'other-model-id';
+  assert.equal(rec.setModel(DEFAULT_INK_MODEL_ID, { preload: true }), true);
+  assert.equal(spawned, 1);
+  assert.deepEqual(posted[1], { type: 'setModel', modelId: DEFAULT_INK_MODEL_ID, preload: true });
+  rec.destroy();
 });

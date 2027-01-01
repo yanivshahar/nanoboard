@@ -6,6 +6,7 @@ import {
   normalizePattern,
   sanitizeBoardConfig,
 } from '../model/notebook.js?v=17';
+import { resolveInkModelId } from '../ink/models.js?v=1';
 
 const ROOM_PREFIX = 'nanoboard:v1:room:';
 const THEME_KEY = 'nanoboard:v1:theme';
@@ -14,6 +15,7 @@ const LAYOUT_KEY = 'nanoboard:v1:layout';
 const ORIENTATION_KEY = 'nanoboard:v1:orientation';
 const LEGACY_GRID_KEY = 'nanoboard:v1:grid';
 const AUTO_COMMIT_KEY = 'nanoboard:v1:mathInkAutoCommit';
+const MATH_INK_MODEL_KEY = 'nanoboard:v1:mathInkModel';
 const COMPACT_TOOLBAR_KEY = 'nanoboard:v1:compactToolbar';
 
 /**
@@ -151,6 +153,24 @@ export function loadMathInkAutoCommit() {
 export function saveMathInkAutoCommit(enabled) {
   try {
     localStorage.setItem(AUTO_COMMIT_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore
+  }
+}
+
+/** @returns {string} */
+export function loadMathInkModel() {
+  try {
+    return resolveInkModelId(localStorage.getItem(MATH_INK_MODEL_KEY));
+  } catch {
+    return resolveInkModelId(null);
+  }
+}
+
+/** @param {string} modelId */
+export function saveMathInkModel(modelId) {
+  try {
+    localStorage.setItem(MATH_INK_MODEL_KEY, resolveInkModelId(modelId));
   } catch {
     // Ignore
   }

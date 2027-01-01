@@ -9,7 +9,8 @@ Concise source of truth for **every Math Ink feature**, where it lives, and its 
 
 | Feature | How It Works | Default / Storage | Owner Module(s) |
 | :--- | :--- | :--- | :--- |
-| **Live streaming recognition** | Select **Math Ink (`M`)** and write anywhere. Lazy Web Worker loads the 2.88 MB INT8 model only on first use (0 KB at startup). | Lazy Worker | [recognizer.js](../src/ink/recognizer.js), [worker.js](../src/ink/worker.js), [runtime.js](../src/ink/runtime.js) |
+| **Live streaming recognition** | Select **Math Ink (`M`)** and write anywhere. Lazy Web Worker loads only the selected local offline model (`Stroke BiGRU · Small`, `2.9 MB` default) and its runtime on first use (0 KB at startup), verified by SHA-256 and cached offline in Cache API. | Lazy Worker + Cache API | [models.js](../src/ink/models.js), [recognizer.js](../src/ink/recognizer.js), [worker.js](../src/ink/worker.js), [runtimes/index.js](../src/ink/runtimes/index.js), [runtimes/bigruCtc.js](../src/ink/runtimes/bigruCtc.js) |
+| **Lazy model selector (Settings)** | Overflow menu **`Math Ink model…`** modal lets users pick between registered local models/sizes, inspect offline cache status, and clear cached weights. Changing models while Math Ink is inactive saves to `localStorage` with **0 bytes downloaded**; switching while Math Ink is active hot-reloads in the Worker and re-recognizes live ink. | `localStorage`: `nanoboard:v1:mathInkModel` | [models.js](../src/ink/models.js), [storage.js](../src/sync/storage.js), [roomBar.js](../src/ui/roomBar.js), [recognizer.js](../src/ink/recognizer.js), [mathInkTool.js](../src/tools/mathInkTool.js) |
 | **Matrix delimiters** | In previews and placed equations, scale matching parentheses, brackets, escaped braces and determinant bars around a matrix with `\left` and `\right`. Leave other grouping untouched. | Always ON | [mathAst.js](../src/ink/mathAst.js) |
 | **Top preview** | The idle hint reads “Draw math…” on all devices. Starting a stroke shows no popup. Short equations keep the usual height. The preview grows up to 128px and scrolls only along overflowing axes, including on touchscreens. | Always ON | [components.css](../styles/components.css) |
 | **Tool switching** | Leaving Math Ink for a drawing tool finishes recognition of the latest strokes once in the background. If placement fails, return to Math Ink and use Undo to recover the draft. Room changes cancel pending placement. | Always ON | [mathInkTool.js](../src/tools/mathInkTool.js) |
@@ -35,13 +36,17 @@ Concise source of truth for **every Math Ink feature**, where it lives, and its 
 
 ```text
 src/ink/
-├── features.js      (pure) Strokes → 8-ch resampled Float32 features (bit-for-bit Python mirror)
-├── runtime.js       (pure) NBIN v1 parser + INT8 BiGRU CTC forward pass
+├── models.js        (pure) Zero-weight catalog of selectable local models and sizes
+├── runtimes/
+│   ├── index.js     (lazy) Dynamic-import runtime dispatcher keyed by `manifest.arch.type`
+│   └── bigruCtc.js  (pure) Default NBIN v1 runtime adapter & inference kernel
+├── runtime.js       (compat) Thin re-export of `parseNbinBundle` / `runInference` from `runtimes/bigruCtc.js`
+├── features.js      (pure) Strokes → 8-ch resampled Float32 features
 ├── decoder.js       (pure) CTC greedy & top-K prefix beam search
 ├── mathAst.js       (pure) Sanitizer, syntax scorer, KaTeX candidate adapter, chunk context helper, joiner
 ├── geometry.js      (pure) Bounds, auto-commit lanes, scale matching (0.2×–8×), append hysteresis, spatial ordering, scribble erase
-├── worker.js        (worker) Lazy SHA-256 model loader + spatial ordering + inference + syntax re-ranking
-├── recognizer.js    (client) Lazy Worker client (latest-wins + generation cancel)
+├── worker.js        (worker) Architecture-agnostic lazy loader (Cache API + SHA-256) + runtime dispatch + sanitization
+├── recognizer.js    (client) Lazy Worker client (latest-wins + generation cancel + lazy `setModel`)
 └── liveStrip.js     (UI) Docked 44px bar (live + append context), top-3 fix chips, Auto & zoom pills
 
 src/tools/
@@ -52,11 +57,11 @@ src/tools/
 
 ## 3. Invariants (Do Not Break)
 
-1. **0 KB startup tax:** Never load `worker.js` or `model.bin` until Math Ink (`M`) activates.
+1. **0 KB startup tax:** Never load `worker.js`, `runtimes/*`, or `model.bin` until Math Ink (`M`) activates. Selecting a model in Settings while Math Ink is idle must only persist `localStorage` and download 0 bytes.
 2. **Committed math stays solid:** Drawing never overwrites or explodes an existing equation; right-edge drawing only ever appends.
 3. **Never store raw strokes in synced `LatexItem`:** Keep strokes out of `BoardState` / MQTT / `localStorage`.
 4. **Honest Undo (zero ghost-over-solid):** Restoring strokes on Undo right after commit MUST first run real `HistoryManager.undo()` so `BoardState` and canvas always agree.
 5. **Chunk-only fix chips & neighbor context:** While appending, fix chips render `alt.chipDisplay` (new chunk only) and the preview shows only the immediately preceding muted chunk.
 6. **Non-oscillating hysteresis:** Right-edge append (`R ≤ 2.4h`, `V ≤ 0.55h`) stays strictly tighter than auto-commit (`R > 3.8h`, `V > 1.6h`).
-7. **Bit-for-bit `features.js` parity:** Any inference-time stroke reordering runs in `worker.js` before `strokesToFeatures()`, never inside `features.js`.
+7. **Bit-for-bit `features.js` parity:** Any inference-time stroke reordering runs in the runtime adapter before `strokesToFeatures()`, never inside `features.js`.
 8. **Never show or commit unparseable LaTeX:** Every Math Ink suggestion and commit is validated against KaTeX (`throwOnError: true`); malformed beams are dropped and `✓`/`Auto` refuse to commit invalid math.

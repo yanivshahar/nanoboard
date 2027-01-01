@@ -1003,6 +1003,98 @@ body.math-ink-dragging .latex-node {
   font-size: 13px;
 }
 
+/* Math Ink Model Picker Modal */
+.ink-model-modal {
+  width: min(460px, 100%);
+}
+
+.ink-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ink-model-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--ui-border);
+  background: var(--input-bg);
+  color: var(--ink-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.ink-model-card:hover {
+  background: var(--ui-surface-hover);
+}
+
+.ink-model-card.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--input-bg));
+}
+
+.ink-model-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ink-model-name {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink-primary);
+}
+
+.ink-model-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ink-model-badge {
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-solid);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.ink-model-badge.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--accent);
+}
+
+.ink-model-summary {
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.ink-model-note {
+  font-size: 12px;
+  color: var(--ink-subtle);
+}
+
+.ink-model-actions {
+  justify-content: space-between;
+}
+
+.ink-model-actions .btn-primary {
+  margin-left: auto;
+}
+
 #github-link {
   margin-left: auto;
   flex: none;

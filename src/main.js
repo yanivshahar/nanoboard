@@ -20,7 +20,7 @@ import { LatexOverlay } from './renderer/latexOverlay.js?v=19';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
 import { ToolRegistry } from './tools/toolRegistry.js?v=29';
 import { createPenTool } from './tools/penTool.js';
-import { createMathInkTool } from './tools/mathInkTool.js?v=29';
+import { createMathInkTool } from './tools/mathInkTool.js?v=30';
 import { createEraserTool } from './tools/eraserTool.js?v=17';
 import { createLatexTool } from './tools/latexTool.js';
 import { createSelectTool } from './tools/selectTool.js?v=27';
@@ -41,17 +41,20 @@ import {
   saveDefaultOrientation,
   loadMathInkAutoCommit,
   saveMathInkAutoCommit,
+  loadMathInkModel,
+  saveMathInkModel,
   loadCompactToolbar,
   saveCompactToolbar,
   loadRoomSnapshot,
   saveRoomSnapshot,
   exportBoardJson,
   importBoardJson,
-} from './sync/storage.js?v=24';
+} from './sync/storage.js?v=25';
+import { getInkModel } from './ink/models.js?v=1';
 import { exportBoardLatex, generateLatexDocument } from './export/latexExport.js?v=19';
 import { exportBoardPdf } from './export/pdfExport.js?v=19';
 import { ToolbarUI } from './ui/toolbar.js?v=24';
-import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=26';
+import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=27';
 import { PageBarUI } from './ui/pageBar.js?v=17';
 import { LatexEditorUI } from './ui/latexEditor.js?v=28';
 import { showToast } from './ui/toast.js';
@@ -377,6 +380,7 @@ async function bootstrap() {
     getSize: () => tools.activeSize,
     getKatex: () => katexLib,
     getClientId,
+    modelId: loadMathInkModel(),
     onResetView: resetOrFitView,
     autoCommit: loadMathInkAutoCommit(),
     onAutoCommitChange: (enabled) => saveMathInkAutoCommit(enabled),
@@ -639,6 +643,21 @@ async function bootstrap() {
     },
     onClearBoard: () => {
       if (actions.clearBoard() > 0) showToast('Board cleared');
+    },
+    getInkModelId: () => mathInkTool.getModelId(),
+    getInkModelStatus: () => mathInkTool.getModelStatus(),
+    onSelectInkModel: (modelId) => {
+      saveMathInkModel(modelId);
+      const changed = mathInkTool.setModel(modelId);
+      if (changed) {
+        const entry = getInkModel(modelId);
+        const activeNow = tools.activeToolId === 'mathink';
+        showToast(
+          activeNow
+            ? `Switching Math Ink to ${entry.shortLabel}…`
+            : `Math Ink set to ${entry.shortLabel} (loads lazily when used)`
+        );
+      }
     },
   });
 
