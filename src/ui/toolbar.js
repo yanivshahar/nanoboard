@@ -2,8 +2,6 @@ import {
   PALETTE_KEYS,
   PALETTE_LABELS,
   STROKE_SIZE_KEYS,
-  THEME_LABELS,
-  nextTheme,
   resolveColor,
 } from '../model/palette.js?v=14';
 import { MIN_SCALE, MAX_SCALE } from '../core/viewport.js?v=17';
@@ -11,15 +9,13 @@ import { isNotebookLayout } from '../model/notebook.js?v=17';
 
 const TOOL_ICONS = {
   pen: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
+  mathink: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4a2.4 2.4 0 1 1 3.4 3.4L7.5 18.3 3 20l1.7-4.5Z"/><path d="M18 14v5"/><path d="M15.5 16.5h5"/></svg>`,
   eraser: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>`,
   latex: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 4H6l7 8-7 8h12"/></svg>`,
   select: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 7 17 2.5-6.5L20 12Z"/></svg>`,
   pan: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>`,
   undo: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
   redo: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>`,
-  whiteboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
-  yellow: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>`,
-  blackboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
   zoomOut: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>`,
   zoomIn: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`,
   edit: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
@@ -171,7 +167,7 @@ export class ToolbarUI {
       this._trackColorBtn(key, btn);
     }
     el.appendChild(colorGroup);
-    el.appendChild(this._divider('desktop-only'));
+    el.appendChild(this._divider('desktop-only toolbar-style-divider'));
 
     // 3. Desktop-only inline stroke sizes
     const sizeGroup = document.createElement('div');
@@ -224,16 +220,9 @@ export class ToolbarUI {
     el.appendChild(historyGroup);
     el.appendChild(this._divider('desktop-only'));
 
-    // 5. Desktop-only Surface toggle + Zoom stepper (mobile uses Paper popover & pinch-zoom)
+    // 5. Desktop-only Zoom stepper (Surface toggle lives on the top bar; mobile uses pinch-zoom)
     const viewGroup = document.createElement('div');
     viewGroup.className = 'toolbar-group toolbar-view';
-
-    this._themeBtn = document.createElement('button');
-    this._themeBtn.type = 'button';
-    this._themeBtn.className = 'icon-btn';
-    this._themeBtn.title = 'Cycle surface (B)';
-    this._themeBtn.setAttribute('aria-label', 'Cycle board surface');
-    this._themeBtn.addEventListener('click', () => this.deps.onToggleTheme());
 
     const zoomStepper = document.createElement('div');
     zoomStepper.className = 'zoom-stepper';
@@ -274,7 +263,6 @@ export class ToolbarUI {
     zoomStepper.appendChild(this._zoomBtn);
     zoomStepper.appendChild(this._zoomInBtn);
 
-    viewGroup.appendChild(this._themeBtn);
     viewGroup.appendChild(zoomStepper);
     el.appendChild(viewGroup);
   }
@@ -426,12 +414,6 @@ export class ToolbarUI {
 
     this._undoBtn.disabled = !this.deps.history.canUndo();
     this._redoBtn.disabled = !this.deps.history.canRedo();
-
-    const upcoming = nextTheme(theme);
-    const label = `Surface: ${THEME_LABELS[theme]} — switch to ${THEME_LABELS[upcoming]}`;
-    this._themeBtn.innerHTML = TOOL_ICONS[theme] || TOOL_ICONS.whiteboard;
-    this._themeBtn.title = `${label} (B)`;
-    this._themeBtn.setAttribute('aria-label', label);
     this._syncZoom();
   }
 

@@ -1,7 +1,10 @@
 import { hitTestStroke, translateStroke } from '../model/geometry.js';
 import { cloneItem } from '../core/state.js?v=17';
+import { createNodeDragController } from './nodeDrag.js?v=19';
 
 const SYNC_THROTTLE_MS = 75;
+const MIN_LATEX_SCALE = 0.2;
+const MAX_LATEX_SCALE = 8.0;
 
 /**
  * Select, move, scale, and width-resize tool for LaTeX nodes and freehand strokes.
@@ -32,7 +35,17 @@ export function createSelectTool(deps) {
   let lastScale = 1;
   let lastWidth = 240;
   let lastSyncAt = 0;
+  let didSync = false;
   let moved = false;
+
+  const latexDrag = createNodeDragController({
+    state: deps.state,
+    latexOverlay: deps.latexOverlay,
+    getClientId: deps.getClientId,
+    getViewportScale: deps.getScale,
+    onCommitMove: (before, after) => deps.history.push([before], [after], { positionOnly: true }),
+    visualFeedback: false,
+  });
 
   function findItemAt(ev) {
     if (ev.latexId) {
@@ -64,6 +77,7 @@ export function createSelectTool(deps) {
     startResizeDist = Math.max(20, Math.hypot(ev.wx - item.x, ev.wy - item.y));
     lastScale = item.scale || 1;
     lastSyncAt = 0;
+    didSync = false;
     moved = false;
   }
 
@@ -76,6 +90,7 @@ export function createSelectTool(deps) {
     startWidth = item.width || deps.latexOverlay.getNodeUnscaledWidth(item.id);
     lastWidth = startWidth;
     lastSyncAt = 0;
+    didSync = false;
     moved = false;
   }
 
@@ -84,6 +99,7 @@ export function createSelectTool(deps) {
     const now = Date.now();
     if (!force && now - lastSyncAt < SYNC_THROTTLE_MS) return;
     lastSyncAt = now;
+    didSync = true;
     deps.state.upsertLocal(nextItem, deps.getClientId());
   }
 
@@ -91,6 +107,7 @@ export function createSelectTool(deps) {
     mode = 'none';
     startItem = null;
     latestItem = null;
+    didSync = false;
     moved = false;
   }
 
@@ -142,40 +159,44 @@ export function createSelectTool(deps) {
       const hit = findItemAt(ev);
       if (!hit) {
         deps.setSelectedId(null);
+        latexDrag.cancel();
         resetDrag();
         return;
       }
 
       deps.setSelectedId(hit.id);
+      if (hit.type === 'latex') {
+        resetDrag();
+        latexDrag.start(hit.id, ev.wx, ev.wy);
+        return;
+      }
+
       mode = 'move';
       startItem = cloneItem(hit);
       latestItem = cloneItem(hit);
       startWorld = { x: ev.wx, y: ev.wy };
       lastSyncAt = 0;
+      didSync = false;
       moved = false;
     },
 
     onPointerMove(ev) {
+      if (latexDrag.move(ev.wx, ev.wy, 2.5)) return;
       if (mode === 'none' || !startItem) return;
 
-      if (mode === 'move') {
+      if (mode === 'move' && startItem.type === 'stroke') {
         const dx = ev.wx - startWorld.x;
         const dy = ev.wy - startWorld.y;
         if (!moved && Math.hypot(dx, dy) * deps.getScale() < 2.5) return;
         moved = true;
-
-        if (startItem.type === 'latex') {
-          const nx = Math.round((startItem.x + dx) * 100) / 100;
-          const ny = Math.round((startItem.y + dy) * 100) / 100;
-          deps.latexOverlay.applyPreview(startItem.id, { x: nx, y: ny });
-          maybeSync({ ...startItem, x: nx, y: ny });
-        } else if (startItem.type === 'stroke') {
-          maybeSync({ ...startItem, points: translateStroke(startItem, dx, dy) });
-        }
+        maybeSync({ ...startItem, points: translateStroke(startItem, dx, dy) });
       } else if (mode === 'scale' && startItem.type === 'latex') {
         const currDist = Math.max(12, Math.hypot(ev.wx - startItem.x, ev.wy - startItem.y));
         const ratio = currDist / startResizeDist;
-        const nextScale = Math.min(4, Math.max(0.4, Math.round((startItem.scale || 1) * ratio * 100) / 100));
+        const nextScale = Math.min(
+          MAX_LATEX_SCALE,
+          Math.max(MIN_LATEX_SCALE, Math.round((startItem.scale || 1) * ratio * 100) / 100)
+        );
         if (nextScale !== lastScale) {
           lastScale = nextScale;
           moved = true;
@@ -196,16 +217,31 @@ export function createSelectTool(deps) {
     },
 
     onPointerUp() {
+      if (latexDrag.commit()) return;
       if (moved && startItem && latestItem) {
-        const finalSaved = deps.state.upsertLocal(latestItem, deps.getClientId());
-        deps.history.push([startItem], [finalSaved]);
+        const current = deps.state.get(startItem.id);
+        if (!current || !current.deleted) {
+          const finalSaved = deps.state.upsertLocal(latestItem, deps.getClientId());
+          deps.history.push([startItem], [finalSaved]);
+        }
       }
       resetDrag();
     },
 
     onCancel() {
+      if (latexDrag.cancel()) return;
       if (moved && startItem) {
-        deps.state.upsertLocal(startItem, deps.getClientId());
+        const current = deps.state.get(startItem.id);
+        if (current && !current.deleted && didSync && current.updatedBy === deps.getClientId()) {
+          deps.state.upsertLocal(startItem, deps.getClientId());
+        } else if (startItem.type === 'latex') {
+          deps.latexOverlay.applyPreview(startItem.id, {
+            x: startItem.x,
+            y: startItem.y,
+            scale: startItem.scale || 1,
+            width: startItem.width,
+          });
+        }
       }
       resetDrag();
     },

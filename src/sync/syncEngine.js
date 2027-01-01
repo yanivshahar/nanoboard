@@ -108,6 +108,18 @@ export class SyncEngine {
     });
   }
 
+  /**
+   * Broadcast an ephemeral live Math Ink LaTeX preview (or null when cleared/committed).
+   * @param {{ wx: number, wy: number, latex: string, color: string } | null} draft
+   */
+  sendLatexDraft(draft) {
+    this.transport.broadcast('ephem', {
+      type: 'latexDraft',
+      clientId: this.clientId,
+      draft,
+    });
+  }
+
   _bindState() {
     this.bus.on('state:change', ({ source, items }) => {
       if (source !== 'local' || !items || items.length === 0) return;
@@ -263,6 +275,11 @@ export class SyncEngine {
       this.bus.emit('remote:draft', {
         clientId: data.clientId,
         stroke: data.stroke || null,
+      });
+    } else if (data.type === 'latexDraft') {
+      this.bus.emit('remote:latexDraft', {
+        clientId: data.clientId,
+        draft: data.draft || null,
       });
     }
   }

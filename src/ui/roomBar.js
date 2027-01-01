@@ -1,7 +1,14 @@
 import { isNotebookLayout } from '../model/notebook.js?v=17';
+import { THEME_LABELS, nextTheme } from '../model/palette.js?v=14';
 import { showToast } from './toast.js';
 
+const REPO_URL = 'https://github.com/yanivshahar/nanoboard';
+
 const ICONS = {
+  github: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">  <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>`,
+  whiteboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
+  yellow: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>`,
+  blackboard: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
   paper: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>`,
   link: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
   menu: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.5" fill="currentColor" stroke="none"/></svg>`,
@@ -157,6 +164,18 @@ export class RoomBarUI {
     this._peerBadge.appendChild(this._statusDot);
     this._peerBadge.appendChild(this._peerText);
 
+    // Dedicated Surface toggle button (Whiteboard / Yellow Pad / Blackboard — local viewer preference)
+    this._themeBtn = document.createElement('button');
+    this._themeBtn.type = 'button';
+    this._themeBtn.className = 'icon-btn';
+    this._themeBtn.style.height = '28px';
+    this._themeBtn.title = 'Cycle surface (B)';
+    this._themeBtn.setAttribute('aria-label', 'Cycle board surface');
+    this._themeBtn.addEventListener('click', () => {
+      this.closePopovers();
+      this.deps.onToggleTheme?.();
+    });
+
     // Paper settings button (popover anchored to rightPill so it aligns cleanly on 320px-1440px screens)
     this._paperBtn = document.createElement('button');
     this._paperBtn.type = 'button';
@@ -223,13 +242,22 @@ export class RoomBarUI {
     menuWrap.appendChild(this._fileInput);
 
     rightPill.appendChild(this._peerBadge);
+    rightPill.appendChild(this._themeBtn);
     rightPill.appendChild(this._paperBtn);
     rightPill.appendChild(copyBtn);
     rightPill.appendChild(menuWrap);
     rightPill.appendChild(this._paperEl);
 
-    this.container.appendChild(leftPill);
-    this.container.appendChild(rightPill);
+    const github = document.createElement('a');
+    github.id = 'github-link';
+    github.href = REPO_URL;
+    github.target = '_blank';
+    github.rel = 'noopener noreferrer';
+    github.title = 'View nanoboard on GitHub';
+    github.setAttribute('aria-label', github.title);
+    github.innerHTML = ICONS.github;
+
+    this.container.append(leftPill, github, rightPill);
 
     document.addEventListener('click', (e) => {
       const target = /** @type {Node} */ (e.target);
@@ -260,7 +288,7 @@ export class RoomBarUI {
     });
     this.deps.bus.on('room:change', () => this.sync());
     this.deps.bus.on('theme:change', () => {
-      if (this._paperOpen) this._renderPaperPopover();
+      this._syncThemeButton();
     });
     this.deps.bus.on('config:change', () => {
       this._syncPaperButton();
@@ -281,7 +309,17 @@ export class RoomBarUI {
     const fullLabel = `${statusLabel} · ${this._peerCount} online`;
     this._peerBadge.title = fullLabel;
     this._peerBadge.setAttribute('aria-label', fullLabel);
+    this._syncThemeButton();
     this._syncPaperButton();
+  }
+
+  _syncThemeButton() {
+    const theme = this.deps.getTheme();
+    const upcoming = nextTheme(theme);
+    const label = `Surface: ${THEME_LABELS[theme]} — switch to ${THEME_LABELS[upcoming]}`;
+    this._themeBtn.innerHTML = ICONS[theme] || ICONS.whiteboard;
+    this._themeBtn.title = `${label} (B)`;
+    this._themeBtn.setAttribute('aria-label', label);
   }
 
   _syncPaperButton() {
@@ -325,7 +363,6 @@ export class RoomBarUI {
   }
 
   _renderPaperPopover() {
-    const theme = this.deps.getTheme();
     const cfg = this.deps.getConfig();
     this._paperEl.innerHTML = '';
 
@@ -359,20 +396,6 @@ export class RoomBarUI {
       section.appendChild(seg);
       return section;
     };
-
-    this._paperEl.appendChild(
-      buildGroup(
-        'Surface',
-        'B',
-        [
-          { value: 'whiteboard', label: 'White', title: 'Whiteboard', dot: '#fafaf9' },
-          { value: 'yellow', label: 'Yellow', title: 'Yellow Pad', dot: '#faf2cf' },
-          { value: 'blackboard', label: 'Dark', title: 'Blackboard', dot: '#14191f' },
-        ],
-        theme,
-        (val) => this.deps.onSelectTheme(val)
-      )
-    );
 
     this._paperEl.appendChild(
       buildGroup(
@@ -468,10 +491,10 @@ export class RoomBarUI {
       this._menuEl.appendChild(el);
     };
 
-    const addItem = (label, hint, onClick, isDanger = false) => {
+    const addItem = (label, hint, onClick, isDanger = false, extraClass = '') => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `dropdown-item${isDanger ? ' danger' : ''}`;
+      btn.className = `dropdown-item${isDanger ? ' danger' : ''}${extraClass ? ` ${extraClass}` : ''}`;
       btn.innerHTML = `<span>${label}</span>${hint ? `<span class="kbd-hint">${hint}</span>` : ''}`;
       btn.addEventListener('click', () => {
         this._closeMenu();
@@ -498,7 +521,12 @@ export class RoomBarUI {
     addSep();
     addItem('New random room', '', () => this.deps.onSwitchRoom(generateRoomId()));
     addItem('Join / switch room…', '', () => this._openRoomModal());
+    if (this.deps.onToggleCompactToolbar) {
+      const compact = Boolean(this.deps.getCompactToolbar?.());
+      addItem('Compact toolbar', compact ? 'On' : 'Off', () => this.deps.onToggleCompactToolbar(), false, 'desktop-only-item');
+    }
     addItem('Keyboard shortcuts', '?', () => this._openShortcutsModal());
+    addItem('About nanoboard', '', () => this._openAboutModal());
     addSep();
     addItem(
       'Clear board',
@@ -579,13 +607,29 @@ export class RoomBarUI {
     });
   }
 
+  _openAboutModal() {
+    this._openModalShell('about-title');
+    this.modalRoot.innerHTML = `
+      <div class="modal-card">
+        <h2 id="about-title">About nanoboard</h2>
+        <p>A lightweight math whiteboard and blackboard for phones and computers. Share a room link to draw together, write equations by hand, or type LaTeX and see it rendered live.</p>
+        <p><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">View on GitHub</a></p>
+        <div class="modal-actions">
+          <button type="button" class="btn-primary">Close</button>
+        </div>
+      </div>
+    `;
+    this._bindInfoModal();
+  }
+
   _openShortcutsModal() {
     this._openModalShell('shortcuts-modal-title');
     this.modalRoot.innerHTML = `
       <div class="modal-card">
         <h2 id="shortcuts-modal-title">Shortcuts &amp; Gestures</h2>
         <div class="shortcuts-grid">
-          <span>Pen / Eraser / LaTeX / Select / Pan</span><span class="kbd-hint">P / E / L / V / H</span>
+          <span>Pen / Math Ink / Eraser / LaTeX / Select / Pan</span><span class="kbd-hint">P / M / E / L / V / H</span>
+          <span>Place / Clear active Math Ink</span><span class="kbd-hint">Enter / Esc</span>
           <span>Cycle Surface (White / Yellow / Dark)</span><span class="kbd-hint">B</span>
           <span>Cycle Pattern (Blank / Dotted / Lined)</span><span class="kbd-hint">G</span>
           <span>Previous / Next notebook page</span><span class="kbd-hint">PgUp / PgDn · Alt+↑/↓</span>
@@ -598,12 +642,17 @@ export class RoomBarUI {
           <span>Delete selected</span><span class="kbd-hint">Del / Backspace</span>
         </div>
         <div class="modal-actions">
-          <button type="button" class="btn-primary" id="shortcuts-close">Got it</button>
+          <button type="button" class="btn-primary">Got it</button>
         </div>
       </div>
     `;
+    this._bindInfoModal();
+  }
+
+  _bindInfoModal() {
+    if (this._menuEl.contains(this._lastFocusedEl)) this._lastFocusedEl = this._menuBtn;
     const close = () => this._closeModal();
-    const closeBtn = /** @type {HTMLButtonElement} */ (this.modalRoot.querySelector('#shortcuts-close'));
+    const closeBtn = /** @type {HTMLButtonElement} */ (this.modalRoot.querySelector('.btn-primary'));
     closeBtn.addEventListener('click', close);
     this.modalRoot.onclick = (e) => {
       if (e.target === this.modalRoot) close();

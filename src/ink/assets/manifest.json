@@ -1,0 +1,800 @@
+{
+  "format_version": 1,
+  "magic": "NBIN",
+  "sha256": "b881ee522e8918e5abe4e31420e9e9d8cd706499612bc7dab8b0e555fcecff2d",
+  "byte_len": 3018648,
+  "features": {
+    "resample_spacing": 0.12,
+    "dot_arc_threshold": 0.06,
+    "dedup_epsilon": 1e-06,
+    "tall_stroke_aspect_ratio": 0.25,
+    "min_scale_floor": 0.001,
+    "delta_clip": 8.0,
+    "max_points": 512,
+    "channels": 8
+  },
+  "arch": {
+    "type": "SubStrokeBiGRUCTC",
+    "input_channels": 8,
+    "stem_channels": [
+      64,
+      128,
+      224
+    ],
+    "stem_kernels": [
+      5,
+      5,
+      3
+    ],
+    "stem_strides": [
+      2,
+      2,
+      1
+    ],
+    "gru_hidden": 224,
+    "gru_layers": 3,
+    "gate_order": "rzn",
+    "separate_gru_biases": true,
+    "blank_id": 0,
+    "vocab_size": 226
+  },
+  "vocab": [
+    "<blank>",
+    "<unk>",
+    "!",
+    "&",
+    "(",
+    ")",
+    "*",
+    "+",
+    ",",
+    "-",
+    ".",
+    "/",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    ":",
+    ";",
+    "<",
+    "=",
+    ">",
+    "?",
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "W",
+    "X",
+    "Y",
+    "Z",
+    "[",
+    "\\#",
+    "\\%",
+    "\\&",
+    "\\Delta",
+    "\\Gamma",
+    "\\Lambda",
+    "\\Leftrightarrow",
+    "\\Omega",
+    "\\Phi",
+    "\\Pi",
+    "\\Psi",
+    "\\Rightarrow",
+    "\\Sigma",
+    "\\Theta",
+    "\\Upsilon",
+    "\\Vdash",
+    "\\Xi",
+    "\\\\",
+    "\\_",
+    "\\aleph",
+    "\\alpha",
+    "\\angle",
+    "\\approx",
+    "\\backslash",
+    "\\begin{matrix}",
+    "\\beta",
+    "\\bigcap",
+    "\\bigcirc",
+    "\\bigcup",
+    "\\bigoplus",
+    "\\bigvee",
+    "\\bigwedge",
+    "\\bullet",
+    "\\cap",
+    "\\cdot",
+    "\\chi",
+    "\\circ",
+    "\\cong",
+    "\\cup",
+    "\\dagger",
+    "\\delta",
+    "\\div",
+    "\\dot",
+    "\\emptyset",
+    "\\end{matrix}",
+    "\\epsilon",
+    "\\equiv",
+    "\\eta",
+    "\\exists",
+    "\\forall",
+    "\\frac",
+    "\\gamma",
+    "\\geq",
+    "\\gg",
+    "\\hat",
+    "\\hbar",
+    "\\hookrightarrow",
+    "\\iint",
+    "\\in",
+    "\\infty",
+    "\\int",
+    "\\iota",
+    "\\kappa",
+    "\\lambda",
+    "\\langle",
+    "\\lceil",
+    "\\leftarrow",
+    "\\leftrightarrow",
+    "\\leq",
+    "\\lfloor",
+    "\\ll",
+    "\\longrightarrow",
+    "\\mapsto",
+    "\\mathbb",
+    "\\models",
+    "\\mp",
+    "\\mu",
+    "\\nabla",
+    "\\neg",
+    "\\neq",
+    "\\ni",
+    "\\not",
+    "\\notin",
+    "\\nu",
+    "\\odot",
+    "\\oint",
+    "\\omega",
+    "\\ominus",
+    "\\oplus",
+    "\\otimes",
+    "\\overline",
+    "\\partial",
+    "\\perp",
+    "\\phi",
+    "\\pi",
+    "\\pm",
+    "\\prime",
+    "\\prod",
+    "\\propto",
+    "\\psi",
+    "\\rangle",
+    "\\rceil",
+    "\\rfloor",
+    "\\rho",
+    "\\rightarrow",
+    "\\rightleftharpoons",
+    "\\sigma",
+    "\\sim",
+    "\\simeq",
+    "\\sqrt",
+    "\\subset",
+    "\\subseteq",
+    "\\subsetneq",
+    "\\sum",
+    "\\supset",
+    "\\supseteq",
+    "\\tau",
+    "\\theta",
+    "\\tilde",
+    "\\times",
+    "\\top",
+    "\\triangle",
+    "\\triangleq",
+    "\\underline",
+    "\\upsilon",
+    "\\varphi",
+    "\\varpi",
+    "\\varsigma",
+    "\\vartheta",
+    "\\vdash",
+    "\\vdots",
+    "\\vec",
+    "\\vee",
+    "\\wedge",
+    "\\xi",
+    "\\zeta",
+    "\\{",
+    "\\|",
+    "\\}",
+    "]",
+    "^",
+    "_",
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i",
+    "j",
+    "k",
+    "l",
+    "m",
+    "n",
+    "o",
+    "p",
+    "q",
+    "r",
+    "s",
+    "t",
+    "u",
+    "v",
+    "w",
+    "x",
+    "y",
+    "z",
+    "{",
+    "|",
+    "}"
+  ],
+  "tensors": [
+    {
+      "name": "stem.0.conv.weight",
+      "dtype": "i8",
+      "shape": [
+        64,
+        8,
+        5
+      ],
+      "offset": 16,
+      "byte_len": 2560,
+      "scale_tensor": "stem.0.conv.weight.scale"
+    },
+    {
+      "name": "stem.0.conv.weight.scale",
+      "dtype": "f32",
+      "shape": [
+        64
+      ],
+      "offset": 2576,
+      "byte_len": 256
+    },
+    {
+      "name": "stem.0.conv.bias",
+      "dtype": "f32",
+      "shape": [
+        64
+      ],
+      "offset": 2832,
+      "byte_len": 256
+    },
+    {
+      "name": "stem.0.norm.weight",
+      "dtype": "f32",
+      "shape": [
+        64
+      ],
+      "offset": 3088,
+      "byte_len": 256
+    },
+    {
+      "name": "stem.0.norm.bias",
+      "dtype": "f32",
+      "shape": [
+        64
+      ],
+      "offset": 3344,
+      "byte_len": 256
+    },
+    {
+      "name": "stem.1.conv.weight",
+      "dtype": "i8",
+      "shape": [
+        128,
+        64,
+        5
+      ],
+      "offset": 3600,
+      "byte_len": 40960,
+      "scale_tensor": "stem.1.conv.weight.scale"
+    },
+    {
+      "name": "stem.1.conv.weight.scale",
+      "dtype": "f32",
+      "shape": [
+        128
+      ],
+      "offset": 44560,
+      "byte_len": 512
+    },
+    {
+      "name": "stem.1.conv.bias",
+      "dtype": "f32",
+      "shape": [
+        128
+      ],
+      "offset": 45072,
+      "byte_len": 512
+    },
+    {
+      "name": "stem.1.norm.weight",
+      "dtype": "f32",
+      "shape": [
+        128
+      ],
+      "offset": 45584,
+      "byte_len": 512
+    },
+    {
+      "name": "stem.1.norm.bias",
+      "dtype": "f32",
+      "shape": [
+        128
+      ],
+      "offset": 46096,
+      "byte_len": 512
+    },
+    {
+      "name": "stem.2.conv.weight",
+      "dtype": "i8",
+      "shape": [
+        224,
+        128,
+        3
+      ],
+      "offset": 46608,
+      "byte_len": 86016,
+      "scale_tensor": "stem.2.conv.weight.scale"
+    },
+    {
+      "name": "stem.2.conv.weight.scale",
+      "dtype": "f32",
+      "shape": [
+        224
+      ],
+      "offset": 132624,
+      "byte_len": 896
+    },
+    {
+      "name": "stem.2.conv.bias",
+      "dtype": "f32",
+      "shape": [
+        224
+      ],
+      "offset": 133520,
+      "byte_len": 896
+    },
+    {
+      "name": "stem.2.norm.weight",
+      "dtype": "f32",
+      "shape": [
+        224
+      ],
+      "offset": 134416,
+      "byte_len": 896
+    },
+    {
+      "name": "stem.2.norm.bias",
+      "dtype": "f32",
+      "shape": [
+        224
+      ],
+      "offset": 135312,
+      "byte_len": 896
+    },
+    {
+      "name": "encoder.0.weight_ih_l0",
+      "dtype": "i8",
+      "shape": [
+        672,
+        224
+      ],
+      "offset": 136208,
+      "byte_len": 150528,
+      "scale_tensor": "encoder.0.weight_ih_l0.scale"
+    },
+    {
+      "name": "encoder.0.weight_ih_l0.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 286736,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.0.weight_hh_l0",
+      "dtype": "i8",
+      "shape": [
+        672,
+        224
+      ],
+      "offset": 289424,
+      "byte_len": 150528,
+      "scale_tensor": "encoder.0.weight_hh_l0.scale"
+    },
+    {
+      "name": "encoder.0.weight_hh_l0.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 439952,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.0.bias_ih_l0",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 442640,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.0.bias_hh_l0",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 445328,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.0.weight_ih_l0_reverse",
+      "dtype": "i8",
+      "shape": [
+        672,
+        224
+      ],
+      "offset": 448016,
+      "byte_len": 150528,
+      "scale_tensor": "encoder.0.weight_ih_l0_reverse.scale"
+    },
+    {
+      "name": "encoder.0.weight_ih_l0_reverse.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 598544,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.0.weight_hh_l0_reverse",
+      "dtype": "i8",
+      "shape": [
+        672,
+        224
+      ],
+      "offset": 601232,
+      "byte_len": 150528,
+      "scale_tensor": "encoder.0.weight_hh_l0_reverse.scale"
+    },
+    {
+      "name": "encoder.0.weight_hh_l0_reverse.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 751760,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.0.bias_ih_l0_reverse",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 754448,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.0.bias_hh_l0_reverse",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 757136,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.1.weight_ih_l0",
+      "dtype": "i8",
+      "shape": [
+        672,
+        448
+      ],
+      "offset": 759824,
+      "byte_len": 301056,
+      "scale_tensor": "encoder.1.weight_ih_l0.scale"
+    },
+    {
+      "name": "encoder.1.weight_ih_l0.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 1060880,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.1.weight_hh_l0",
+      "dtype": "i8",
+      "shape": [
+        672,
+        224
+      ],
+      "offset": 1063568,
+      "byte_len": 150528,
+      "scale_tensor": "encoder.1.weight_hh_l0.scale"
+    },
+    {
+      "name": "encoder.1.weight_hh_l0.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 1214096,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.1.bias_ih_l0",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 1216784,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.1.bias_hh_l0",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 1219472,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.1.weight_ih_l0_reverse",
+      "dtype": "i8",
+      "shape": [
+        672,
+        448
+      ],
+      "offset": 1222160,
+      "byte_len": 301056,
+      "scale_tensor": "encoder.1.weight_ih_l0_reverse.scale"
+    },
+    {
+      "name": "encoder.1.weight_ih_l0_reverse.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 1523216,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.1.weight_hh_l0_reverse",
+      "dtype": "i8",
+      "shape": [
+        672,
+        224
+      ],
+      "offset": 1525904,
+      "byte_len": 150528,
+      "scale_tensor": "encoder.1.weight_hh_l0_reverse.scale"
+    },
+    {
+      "name": "encoder.1.weight_hh_l0_reverse.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 1676432,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.1.bias_ih_l0_reverse",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 1679120,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.1.bias_hh_l0_reverse",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 1681808,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.2.weight_ih_l0",
+      "dtype": "i8",
+      "shape": [
+        672,
+        448
+      ],
+      "offset": 1684496,
+      "byte_len": 301056,
+      "scale_tensor": "encoder.2.weight_ih_l0.scale"
+    },
+    {
+      "name": "encoder.2.weight_ih_l0.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 1985552,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.2.weight_hh_l0",
+      "dtype": "i8",
+      "shape": [
+        672,
+        224
+      ],
+      "offset": 1988240,
+      "byte_len": 150528,
+      "scale_tensor": "encoder.2.weight_hh_l0.scale"
+    },
+    {
+      "name": "encoder.2.weight_hh_l0.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 2138768,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.2.bias_ih_l0",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 2141456,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.2.bias_hh_l0",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 2144144,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.2.weight_ih_l0_reverse",
+      "dtype": "i8",
+      "shape": [
+        672,
+        448
+      ],
+      "offset": 2146832,
+      "byte_len": 301056,
+      "scale_tensor": "encoder.2.weight_ih_l0_reverse.scale"
+    },
+    {
+      "name": "encoder.2.weight_ih_l0_reverse.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 2447888,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.2.weight_hh_l0_reverse",
+      "dtype": "i8",
+      "shape": [
+        672,
+        224
+      ],
+      "offset": 2450576,
+      "byte_len": 150528,
+      "scale_tensor": "encoder.2.weight_hh_l0_reverse.scale"
+    },
+    {
+      "name": "encoder.2.weight_hh_l0_reverse.scale",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 2601104,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.2.bias_ih_l0_reverse",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 2603792,
+      "byte_len": 2688
+    },
+    {
+      "name": "encoder.2.bias_hh_l0_reverse",
+      "dtype": "f32",
+      "shape": [
+        672
+      ],
+      "offset": 2606480,
+      "byte_len": 2688
+    },
+    {
+      "name": "head_norm.weight",
+      "dtype": "f32",
+      "shape": [
+        448
+      ],
+      "offset": 2609168,
+      "byte_len": 1792
+    },
+    {
+      "name": "head_norm.bias",
+      "dtype": "f32",
+      "shape": [
+        448
+      ],
+      "offset": 2610960,
+      "byte_len": 1792
+    },
+    {
+      "name": "head.weight",
+      "dtype": "f32",
+      "shape": [
+        226,
+        448
+      ],
+      "offset": 2612752,
+      "byte_len": 404992
+    },
+    {
+      "name": "head.bias",
+      "dtype": "f32",
+      "shape": [
+        226
+      ],
+      "offset": 3017744,
+      "byte_len": 904
+    }
+  ]
+}

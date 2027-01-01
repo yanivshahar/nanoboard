@@ -1,5 +1,5 @@
 import { PALETTE_KEYS, PALETTE_LABELS, resolveColor } from '../model/palette.js?v=14';
-import { renderLatexContent } from '../model/latex.js?v=14';
+import { renderLatexContent } from '../model/latex.js?v=19';
 
 /** Quick-insert math snippets for fast typing on mobile & PC. */
 const QUICK_SNIPPETS = [
@@ -37,11 +37,12 @@ export class LatexEditorUI {
    *   getKatex: () => any,
    *   onCommit: (payload: {
    *     id: string | null,
-   *     wx: number,
-   *     wy: number,
+   *     wx?: number,
+   *     wy?: number,
    *     content: string,
    *     mode: import('../model/types.js').LatexMode,
    *     color: import('../model/types.js').PaletteKey,
+   *     scale?: number,
    *   }) => void,
    *   onDelete: (id: string) => void,
    * }} deps
@@ -85,9 +86,12 @@ export class LatexEditorUI {
    *   content: string,
    *   mode: import('../model/types.js').LatexMode,
    *   color: import('../model/types.js').PaletteKey,
+   *   scale?: number,
    * }} opts
+   * @param {typeof this.deps.onCommit} [onSave] Optional handler for an uncommitted ink draft.
    */
-  open(opts) {
+  open(opts, onSave = this.deps.onCommit) {
+    this._onSave = onSave;
     this._open = true;
     this._session = {
       id: opts.id || null,
@@ -96,6 +100,7 @@ export class LatexEditorUI {
       content: opts.content || '',
       mode: opts.mode === 'mixed' ? 'mixed' : 'math',
       color: opts.color || 'ink',
+      ...(Number.isFinite(opts.scale) && opts.scale > 0 ? { scale: opts.scale } : {}),
     };
 
     this._render();
@@ -122,6 +127,7 @@ export class LatexEditorUI {
     if (!this._open) return;
     this._open = false;
     this._session = null;
+    this._onSave = null;
     this._previewRaf = 0;
     document.removeEventListener('pointerdown', this._onOutsidePointerDown, true);
     this.rootEl.classList.add('hidden');
@@ -131,11 +137,14 @@ export class LatexEditorUI {
   commit() {
     if (!this._open || !this._session) return;
     const content = (this._textarea?.value ?? this._session.content).trim();
-    const payload = { ...this._session, content };
+    // For existing equations the opening coordinates only position the editor.
+    const { id, mode, color } = this._session;
+    const payload = id ? { id, mode, color, content } : { ...this._session, content };
+    const save = this._onSave;
     this.close();
 
     if (content) {
-      this.deps.onCommit(payload);
+      save(payload);
     } else if (payload.id) {
       this.deps.onDelete(payload.id);
     }

@@ -16,9 +16,9 @@ export class HistoryManager {
     this.state = state;
     this.getClientId = getClientId;
     this.bus = bus;
-    /** @type {Array<{ before: Array<import('../model/types.js').BoardItem | null>, after: Array<import('../model/types.js').BoardItem> }>} */
+    /** @type {Array<{ positionOnly: boolean, before: Array<import('../model/types.js').BoardItem | null>, after: Array<import('../model/types.js').BoardItem> }>} */
     this.undoStack = [];
-    /** @type {Array<{ before: Array<import('../model/types.js').BoardItem | null>, after: Array<import('../model/types.js').BoardItem> }>} */
+    /** @type {Array<{ positionOnly: boolean, before: Array<import('../model/types.js').BoardItem | null>, after: Array<import('../model/types.js').BoardItem> }>} */
     this.redoStack = [];
   }
 
@@ -27,8 +27,9 @@ export class HistoryManager {
    * For newly created items, pass `before` as `[{ ...afterItem, deleted: true }]` (or `null` which is converted to a deleted tombstone of `after`).
    * @param {Array<import('../model/types.js').BoardItem | null>} before
    * @param {Array<import('../model/types.js').BoardItem>} after
+   * @param {{ positionOnly?: boolean }} [options]
    */
-  push(before, after) {
+  push(before, after, { positionOnly = false } = {}) {
     if (!after || after.length === 0) return;
     const normalizedBefore = after.map((afterItem, idx) => {
       const prev = before[idx];
@@ -37,7 +38,7 @@ export class HistoryManager {
     });
     const normalizedAfter = after.map(cloneItem);
 
-    this.undoStack.push({ before: normalizedBefore, after: normalizedAfter });
+    this.undoStack.push({ before: normalizedBefore, after: normalizedAfter, positionOnly });
     if (this.undoStack.length > MAX_HISTORY) {
       this.undoStack.shift();
     }
@@ -53,10 +54,21 @@ export class HistoryManager {
     return this.redoStack.length > 0;
   }
 
+  _apply(entry, items) {
+    // A move owns only the coordinates, even if a peer edits the equation after drop.
+    if (entry.positionOnly) {
+      items = items.map(({ id, x, y }) => {
+        const item = this.state.get(id);
+        return item && !item.deleted ? { ...item, x, y } : null;
+      }).filter(Boolean);
+    }
+    this.state.upsertManyLocal(items, this.getClientId());
+  }
+
   undo() {
     const entry = this.undoStack.pop();
     if (!entry) return false;
-    this.state.upsertManyLocal(entry.before, this.getClientId());
+    this._apply(entry, entry.before);
     this.redoStack.push(entry);
     this._notify();
     return true;
@@ -65,7 +77,7 @@ export class HistoryManager {
   redo() {
     const entry = this.redoStack.pop();
     if (!entry) return false;
-    this.state.upsertManyLocal(entry.after, this.getClientId());
+    this._apply(entry, entry.after);
     this.undoStack.push(entry);
     this._notify();
     return true;

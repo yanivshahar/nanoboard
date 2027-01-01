@@ -50,18 +50,19 @@ export function createBoardActions(deps) {
 
   return {
     /**
-     * Create or update a LaTeX node from the floating editor.
-     * @param {{ id: string | null, wx: number, wy: number, content: string, mode: import('../model/types.js').LatexMode, color: import('../model/types.js').PaletteKey }} payload
+     * Create or update a LaTeX node from the floating editor or Math Ink.
+     * @param {{ id: string | null, wx?: number, wy?: number, content: string, mode: import('../model/types.js').LatexMode, color: import('../model/types.js').PaletteKey, scale?: number }} payload
      */
-    commitLatex({ id, wx, wy, content, mode, color }) {
+    commitLatex({ id, wx, wy, content, mode, color, scale }) {
       if (id) {
         const prev = deps.state.get(id);
-        if (!prev) return null;
+        if (!prev || prev.deleted) return null;
         const before = cloneItem(prev);
-        const after = deps.state.upsertLocal(
-          { ...prev, content, mode, color, deleted: false },
-          deps.getClientId()
-        );
+        const next = { ...prev, content, mode, color, deleted: false };
+        if (Number.isFinite(wx)) next.x = round2(wx);
+        if (Number.isFinite(wy)) next.y = round2(wy);
+        if (Number.isFinite(scale) && scale > 0) next.scale = round2(scale);
+        const after = deps.state.upsertLocal(next, deps.getClientId());
         deps.history.push([before], [after]);
         return after;
       }
@@ -69,12 +70,12 @@ export function createBoardActions(deps) {
         {
           id: makeId('tex'),
           type: 'latex',
-          x: round2(wx),
-          y: round2(wy),
+          x: round2(wx ?? 0),
+          y: round2(wy ?? 0),
           content,
           mode,
           color,
-          scale: 1,
+          scale: Number.isFinite(scale) && scale > 0 ? round2(scale) : 1,
           deleted: false,
         },
         deps.getClientId()

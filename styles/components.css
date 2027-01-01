@@ -1,4 +1,8 @@
 /* Shared Pill & Button Primitives */
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
@@ -234,6 +238,10 @@ textarea:focus-visible {
 /* Room Bar */
 #room-bar .ui-pill {
   position: relative;
+}
+
+#room-bar .ui-pill:first-child {
+  min-width: 0;
 }
 
 .brand-mark {
@@ -603,12 +611,13 @@ textarea:focus-visible {
   border-radius: 6px;
   border: 1.5px solid transparent;
   transform-origin: 0 0;
-  cursor: move;
+  cursor: default;
   white-space: nowrap;
   line-height: 1.45;
   font-size: 20px;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: border-color 100ms ease, background-color 100ms ease;
 }
 
@@ -620,14 +629,83 @@ textarea:focus-visible {
   overflow-wrap: break-word;
 }
 
-.latex-node:hover {
-  border-color: color-mix(in srgb, var(--selection-stroke) 40%, transparent);
+/* Tool-scoped cursors & hover affordances (never promise move outside Select) */
+#board-stage[data-tool="select"] .latex-node {
+  cursor: move;
+}
+
+#board-stage[data-tool="select"] .latex-node:hover {
+  border-color: color-mix(in srgb, var(--selection-stroke) 45%, transparent);
+}
+
+#board-stage[data-tool="mathink"] .latex-node,
+#board-stage[data-tool="latex"] .latex-node {
+  cursor: pointer;
+}
+
+#board-stage[data-tool="mathink"] .latex-node:hover,
+#board-stage[data-tool="latex"] .latex-node:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: color-mix(in srgb, var(--accent) 2.5%, transparent);
+}
+
+#board-stage[data-tool="pen"] .latex-node,
+#board-stage[data-tool="pan"] .latex-node {
+  cursor: inherit;
+}
+
+#board-stage[data-tool="eraser"] .latex-node {
+  cursor: cell;
+}
+
+#board-stage[data-tool="eraser"] .latex-node:hover {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  background: var(--danger-bg);
 }
 
 .latex-node.is-selected {
-  border-color: var(--selection-stroke);
+  border-color: color-mix(in srgb, var(--selection-stroke) 62%, transparent);
   border-style: dashed;
-  background: color-mix(in srgb, var(--selection-stroke) 6%, transparent);
+  background: color-mix(in srgb, var(--selection-stroke) 2.5%, transparent);
+}
+
+.latex-node.is-ink-measure {
+  visibility: hidden;
+  pointer-events: none;
+  left: -99999px;
+  top: -99999px;
+  transform: none;
+}
+
+.latex-node.is-ink-continuing {
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  border-style: dashed;
+  background: color-mix(in srgb, var(--accent) 2.5%, transparent);
+}
+
+.latex-node.is-ink-dragging {
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  border-style: dashed;
+  background: color-mix(in srgb, var(--accent) 3.5%, transparent);
+  z-index: 4;
+}
+
+body.math-ink-dragging #board-stage,
+body.math-ink-dragging .latex-node {
+  cursor: move !important;
+}
+
+.latex-node.is-just-committed {
+  animation: ink-commit-fade 100ms ease-out;
+}
+
+@keyframes ink-commit-fade {
+  from {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .latex-node .katex-display {
@@ -892,6 +970,10 @@ textarea:focus-visible {
   line-height: 1.45;
 }
 
+.modal-card a {
+  color: var(--accent);
+}
+
 .modal-input {
   width: 100%;
   padding: 9px 11px;
@@ -921,8 +1003,9 @@ textarea:focus-visible {
   font-size: 13px;
 }
 
-/* GitHub Corner Link */
-.github-corner-btn {
+#github-link {
+  margin-left: auto;
+  flex: none;
   width: 36px;
   height: 36px;
   display: inline-flex;
@@ -939,7 +1022,7 @@ textarea:focus-visible {
   transition: color var(--transition-fast), background-color var(--transition-fast), transform var(--transition-fast);
 }
 
-.github-corner-btn:hover {
+#github-link:hover {
   color: var(--ink-primary);
   transform: scale(1.06);
 }
@@ -968,12 +1051,40 @@ textarea:focus-visible {
   }
 }
 
+:root[data-compact-toolbar="1"] .toolbar-colors,
+:root[data-compact-toolbar="1"] .toolbar-sizes,
+:root[data-compact-toolbar="1"] .toolbar-style-divider {
+  display: none;
+}
+
+:root[data-compact-toolbar="1"] .style-trigger-btn {
+  display: inline-flex;
+}
+
+:root[data-compact-toolbar="1"] .style-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: var(--z-toolbar-popover);
+  bottom: calc(66px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(276px, calc(100vw - 20px));
+  padding: 10px 12px;
+  background: var(--ui-surface-solid);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--ui-shadow);
+  overscroll-behavior: contain;
+}
+
 @media (max-width: 720px) {
   .brand-name,
   .copy-label,
   .paper-label,
   .page-prefix,
   .desktop-only,
+  .desktop-only-item,
   .toolbar-colors,
   .toolbar-sizes,
   .toolbar-view {
@@ -1002,7 +1113,18 @@ textarea:focus-visible {
   }
 
   .room-chip {
-    max-width: 150px;
+    max-width: 132px;
+  }
+
+  #room-bar .ui-pill {
+    gap: 3px;
+    padding: 4px 7px;
+  }
+
+  #room-bar .icon-btn {
+    min-width: 28px;
+    width: 28px;
+    padding: 0;
   }
 
   .icon-btn {
@@ -1012,9 +1134,9 @@ textarea:focus-visible {
   }
 
   #toolbar .icon-btn {
-    min-width: 36px;
-    width: 36px;
-    height: 36px;
+    min-width: 34px;
+    width: 34px;
+    height: 34px;
     padding: 0;
   }
 
@@ -1039,25 +1161,439 @@ textarea:focus-visible {
   }
 }
 
+/* Docked Slim Math Ink Bar (fixed beneath room bar — never jumps or blocks limits) */
+.ink-bar-dock {
+  position: fixed;
+  z-index: var(--z-selection);
+  top: calc(62px + var(--safe-top));
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: min(640px, calc(100vw - 20px - var(--safe-left) - var(--safe-right)));
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ink-bar-row {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 58px;
+  padding: 8px 10px 8px 14px;
+  background: var(--ui-surface-solid);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--ui-shadow);
+  transition: border-color var(--transition-fast);
+}
+
+.ink-bar-row.is-continuing {
+  border-color: var(--accent);
+}
+
+.ink-bar-row.is-quick-fix {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--ui-border));
+}
+
+.ink-bar-preview {
+  flex: 1;
+  min-width: 0;
+  max-height: 128px;
+  overflow-x: auto;
+  overflow-y: auto;
+  white-space: nowrap;
+  font-size: 20px;
+  line-height: 1.3;
+  scrollbar-width: none;
+  touch-action: pan-x pan-y;
+  transition: opacity 120ms ease;
+}
+
+.ink-bar-preview::-webkit-scrollbar {
+  display: none;
+}
+
+.ink-bar-preview.is-recognizing {
+  opacity: 0.65;
+}
+
+.ink-bar-preview .katex-display {
+  margin: 0;
+  text-align: left;
+  display: inline-block;
+}
+
+.ink-bar-preview .katex {
+  font-size: 1em;
+}
+
+.ink-strip-hint {
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-style: italic;
+}
+
+.ink-strip-error {
+  color: var(--danger);
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+
+.ink-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  touch-action: none;
+}
+
+.ink-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Expand vertical hit target without horizontal overlap between adjacent buttons */
+.ink-icon-btn::before {
+  content: "";
+  position: absolute;
+  inset: -5px -1px;
+}
+
+.ink-icon-btn svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ink-icon-btn:hover:not(:disabled) {
+  background: var(--ui-surface-hover);
+}
+
+.ink-icon-danger:hover:not(:disabled),
+.ink-icon-danger:active:not(:disabled) {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.ink-icon-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.ink-icon-primary {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.ink-icon-primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.07);
+}
+
+.ink-icon-primary.is-near-cap {
+  box-shadow: 0 0 0 2.5px var(--warning);
+}
+
+/* Auto-commit toggle pill (inline on desktop, bottom-right thumb zone on mobile) */
+.ink-auto-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ui-border);
+  background: var(--input-bg);
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.ink-auto-pill.is-on {
+  background: var(--ui-surface-active);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.ink-auto-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-subtle);
+}
+
+.ink-auto-pill.is-on .ink-auto-dot {
+  background: var(--accent);
+}
+
+.ink-alts-strip {
+  width: fit-content;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  margin-top: 7px;
+  padding: 0 2px;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.ink-alts-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.ink-alt-pill {
+  pointer-events: auto;
+  padding: 6px 14px;
+  min-height: 40px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-solid);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  color: var(--ink-primary);
+  font-size: 16.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ink-alt-pill .katex-display {
+  margin: 0;
+  display: inline-block;
+}
+
+.ink-alt-pill .katex {
+  font-size: 1em;
+}
+
+.ink-alt-pill:hover {
+  background: var(--ui-surface-hover);
+}
+
+.ink-alt-pill.is-active {
+  border-color: var(--accent);
+  background: var(--ui-surface-active);
+  color: var(--accent);
+}
+
+/* Splicing preview context (muted old math + bright live chunk) */
+.ink-splice-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ink-splice-muted {
+  opacity: 0.45;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ink-splice-ellipsis {
+  font-size: 13px;
+  color: var(--ink-subtle);
+}
+
+.ink-splice-slot {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  min-height: 24px;
+}
+
+/* Mobile-only compact bottom-left zoom capsule (desktop already has toolbar zoom + wheel) */
+.ink-zoom-pill {
+  display: none;
+  position: fixed;
+  z-index: var(--z-ui);
+  bottom: calc(66px + var(--safe-bottom));
+  left: calc(10px + var(--safe-left));
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 2px 4px;
+  background: var(--ui-surface-solid);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--ui-shadow);
+  touch-action: none;
+}
+
+:root[data-layout="notebook"] .ink-zoom-pill {
+  bottom: calc(108px + var(--safe-bottom));
+}
+
+.ink-zoom-step,
+.ink-zoom-pct {
+  position: relative;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font: inherit;
+  cursor: pointer;
+  border-radius: var(--radius-pill);
+  height: 30px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ink-zoom-step::before {
+  content: "";
+  position: absolute;
+  inset: -5px -2px;
+}
+
+.ink-zoom-step {
+  font-size: 16px;
+  font-weight: 700;
+  min-width: 30px;
+}
+
+.ink-zoom-pct {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  min-width: 42px;
+}
+
+.ink-zoom-step:hover,
+.ink-zoom-pct:hover {
+  background: var(--ui-surface-hover);
+}
+
+body.math-ink-active #toast-root {
+  bottom: calc(108px + var(--safe-bottom));
+}
+
+:root[data-layout="notebook"] body.math-ink-active #toast-root {
+  bottom: calc(148px + var(--safe-bottom));
+}
+
+@media (max-width: 720px) {
+  .ink-bar-dock {
+    top: calc(52px + var(--safe-top));
+    width: calc(100vw - 16px - var(--safe-left) - var(--safe-right));
+  }
+
+  .ink-bar-preview {
+    font-size: 19px;
+  }
+
+  .ink-bar-preview .katex {
+    font-size: 1em;
+  }
+
+  .ink-bar-row {
+    min-height: 60px;
+    gap: 5px;
+    padding: 8px 8px 8px 12px;
+  }
+
+  .ink-alts-strip {
+    gap: 8px;
+    margin-top: 7px;
+  }
+
+  .ink-alt-pill {
+    min-height: 42px;
+    padding: 7px 15px;
+    font-size: 17px;
+  }
+
+  .ink-icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .ink-zoom-pill {
+    display: inline-flex;
+  }
+
+  /* Move Auto pill into open bottom-right thumb zone (mirrors bottom-left zoom pill) */
+  .ink-auto-pill {
+    position: fixed;
+    z-index: var(--z-ui);
+    bottom: calc(66px + var(--safe-bottom));
+    right: calc(10px + var(--safe-right));
+    height: 34px;
+    padding: 0 11px;
+    background: var(--ui-surface-solid);
+    box-shadow: var(--ui-shadow);
+  }
+
+  .ink-auto-pill.is-on {
+    background: var(--ui-surface-solid);
+    border-color: var(--accent);
+  }
+}
+
+.remote-latex-draft {
+  opacity: 0.55;
+  pointer-events: none;
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
 @media (max-width: 420px) {
   .room-chip {
     max-width: 116px;
   }
 }
 
-@media (max-width: 359px) {
+@media (max-width: 400px) {
   #toolbar .toolbar-group {
     gap: 1px;
   }
 
   #toolbar .icon-btn {
-    min-width: 34px;
-    width: 34px;
-    height: 34px;
+    min-width: 32px;
+    width: 32px;
+    height: 32px;
   }
 
   #toolbar .toolbar-divider {
     margin: 0 1px;
+  }
+}
+
+@media (max-width: 359px) {
+  #github-link {
+    display: none;
+  }
+
+  #toolbar .icon-btn {
+    min-width: 30px;
+    width: 30px;
+    height: 30px;
   }
 
   .selection-edit-label {

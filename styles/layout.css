@@ -36,6 +36,7 @@ body {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 180ms ease;
 }
 
@@ -53,6 +54,10 @@ body {
 
 #board-stage[data-cursor="grabbing"] {
   cursor: grabbing;
+}
+
+#board-stage[data-cursor="move"] {
+  cursor: move;
 }
 
 #board-stage[data-cursor="default"] {
@@ -106,7 +111,7 @@ body {
   z-index: var(--z-ui);
 }
 
-/* Top Room Bar */
+/* Top Room Bar (sits above selection / math-ink bar so its dropdown menu is never clipped) */
 #room-bar {
   z-index: var(--z-room-bar);
   top: calc(12px + var(--safe-top));
@@ -199,11 +204,6 @@ body {
   -webkit-backdrop-filter: blur(4px);
 }
 
-#github-link {
-  bottom: calc(14px + var(--safe-bottom));
-  right: calc(14px + var(--safe-right));
-}
-
 #toast-root {
   position: fixed;
   bottom: calc(82px + var(--safe-bottom));
@@ -220,10 +220,6 @@ body {
 
 @media (max-width: 1240px) {
   #page-bar {
-    bottom: calc(70px + var(--safe-bottom));
-  }
-
-  #github-link {
     bottom: calc(70px + var(--safe-bottom));
   }
 
@@ -257,11 +253,6 @@ body {
     border-radius: var(--radius-md);
     gap: 2px;
     overflow: visible;
-  }
-
-  #github-link {
-    bottom: calc(66px + var(--safe-bottom));
-    right: calc(10px + var(--safe-right));
   }
 
   #page-bar {

@@ -18,6 +18,30 @@ export function escapeHtml(str) {
 }
 
 /**
+ * Check whether a math LaTeX string parses cleanly in KaTeX without error.
+ * Returns `true` while KaTeX is still loading so offline/slow connections stay usable.
+ * @param {{ renderToString: Function } | null} katex
+ * @param {string} content
+ * @returns {boolean}
+ */
+export function isValidKatex(katex, content) {
+  const source = String(content ?? '').trim();
+  if (!source) return false;
+  if (!katex || typeof katex.renderToString !== 'function') return true;
+  try {
+    katex.renderToString(source, {
+      displayMode: true,
+      throwOnError: true,
+      strict: false,
+      trust: false,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Tokenize mixed text+math content into ordered text, inline-math ($...$), and display-math ($$...$$) segments.
  * Handles escaped `\$` as a literal `$` inside text segments. Shared by KaTeX rendering and `.tex` export.
  * @param {string} content
@@ -116,7 +140,6 @@ export function renderLatexContent(katex, content, mode = 'math') {
   }
 
   if (mode === 'math') {
-    let error = null;
     try {
       const html = katex.renderToString(source, {
         displayMode: true,
@@ -126,15 +149,14 @@ export function renderLatexContent(katex, content, mode = 'math') {
       });
       return { html, error: null };
     } catch (err) {
-      error = err?.message || 'Invalid LaTeX syntax';
+      const html = katex.renderToString(source, {
+        displayMode: true,
+        throwOnError: false,
+        strict: false,
+        trust: false,
+      });
+      return { html, error: err?.message || 'Invalid LaTeX syntax' };
     }
-    const html = katex.renderToString(source, {
-      displayMode: true,
-      throwOnError: false,
-      strict: false,
-      trust: false,
-    });
-    return { html, error };
   }
 
   const tokens = tokenizeMixedLatex(source);
@@ -172,11 +194,11 @@ function renderSegment(katex, expr, displayMode, onError) {
     });
   } catch (err) {
     onError(err?.message || 'Invalid LaTeX syntax');
+    return katex.renderToString(expr, {
+      displayMode,
+      throwOnError: false,
+      strict: false,
+      trust: false,
+    });
   }
-  return katex.renderToString(expr, {
-    displayMode,
-    throwOnError: false,
-    strict: false,
-    trust: false,
-  });
 }

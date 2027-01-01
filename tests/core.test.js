@@ -1,14 +1,14 @@
 import { createEventBus } from '../src/core/eventBus.js';
 import { Viewport, MIN_SCALE, MAX_SCALE } from '../src/core/viewport.js?v=17';
 import { BoardState, shouldAcceptConfig, shouldAcceptItem } from '../src/core/state.js?v=17';
-import { HistoryManager } from '../src/core/history.js?v=17';
-import { createBoardActions } from '../src/core/actions.js?v=17';
+import { HistoryManager } from '../src/core/history.js?v=27';
+import { createBoardActions } from '../src/core/actions.js?v=19';
 import {
   thinStrokePoints,
   hitTestStroke,
   translateStroke,
 } from '../src/model/geometry.js';
-import { escapeHtml, renderLatexContent, tokenizeMixedLatex } from '../src/model/latex.js?v=14';
+import { escapeHtml, renderLatexContent, tokenizeMixedLatex } from '../src/model/latex.js?v=19';
 import {
   nextTheme,
   normalizeTheme,
@@ -36,14 +36,28 @@ import {
   generateLatexDocument,
   sanitizeMathForLatex,
   stripLatexComments,
-} from '../src/export/latexExport.js?v=17';
-import { exportBoardPdf } from '../src/export/pdfExport.js?v=17';
+} from '../src/export/latexExport.js?v=19';
+import { exportBoardPdf } from '../src/export/pdfExport.js?v=19';
 import {
   encodeRemainingLength,
   buildPublishPacket,
   MqttPacketParser,
 } from '../src/sync/mqttCodec.js';
 import { deriveRoomCrypto, encryptPayload, decryptPayload } from '../src/sync/crypto.js';
+import {
+  getSystemTheme,
+  hasSavedTheme,
+  loadCompactToolbar,
+  loadDefaultLayout,
+  loadDefaultOrientation,
+  loadDefaultPattern,
+  loadTheme,
+  saveCompactToolbar,
+  saveDefaultLayout,
+  saveDefaultOrientation,
+  saveDefaultPattern,
+  saveTheme,
+} from '../src/sync/storage.js?v=24';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg || 'Assertion failed');
@@ -142,6 +156,23 @@ export async function runTests() {
     // Newer timestamp wins
     state.applyRemoteItems([{ ...base, content: 'newer', updatedAt: 1005, updatedBy: 'client-a' }]);
     assert(state.get('item-1').content === 'newer', 'newer timestamp wins');
+  });
+
+  await test('Undo and redo of a move preserve edits during and after dragging', () => {
+    const state = new BoardState();
+    const history = new HistoryManager(state, () => 'me');
+    const start = state.upsertLocal({ id: 'eq', type: 'latex', x: 1, y: 2, content: 'x', color: 'ink' }, 'me');
+    const end = state.upsertLocal({ ...start, x: 11, y: 12, content: 'x+5' }, 'me');
+    history.push([start], [end], { positionOnly: true });
+    state.applyRemoteItems([{ ...end, color: 'red', scale: 2, updatedBy: 'peer', updatedAt: end.updatedAt + 1 }]);
+    history.undo();
+    const back = state.get('eq');
+    assert(back.x === 1 && back.y === 2 && back.content === 'x+5', 'only the move is undone');
+    assert(back.color === 'red' && back.scale === 2, 'peer styling is kept');
+    state.applyRemoteItems([{ ...back, content: 'x+6', updatedBy: 'peer', updatedAt: back.updatedAt + 1 }]);
+    history.redo();
+    const forward = state.get('eq');
+    assert(forward.x === 11 && forward.y === 12 && forward.content === 'x+6', 'redo only moves');
   });
 
   await test('HistoryManager per-user undo/redo preserves collaborators edits', () => {
@@ -339,8 +370,12 @@ export async function runTests() {
       },
     });
 
-    const node = actions.commitLatex({ id: null, wx: 0, wy: 0, content: 'x^2', mode: 'math', color: 'ink' });
-    assert(node && state.getAllActive().length === 1, 'created latex node');
+    const node = actions.commitLatex({ id: null, wx: 0, wy: 0, content: 'x^2', mode: 'math', color: 'ink', scale: 1.75 });
+    assert(node && state.getAllActive().length === 1 && node.scale === 1.75, 'created latex node with matched scale');
+
+    // Update omitting scale preserves existing scale (LatexEditorUI path)
+    const edited = actions.commitLatex({ id: node.id, content: 'x^3', mode: 'math', color: 'ink' });
+    assert(edited && edited.scale === 1.75 && edited.content === 'x^3', 'update preserves scale when omitted');
 
     selectedId = node.id;
     actions.recolorSelected('blue');
@@ -352,6 +387,10 @@ export async function runTests() {
 
     actions.deleteSelected();
     assert(state.getAllActive().length === 1 && selectedId === null, 'deleted duplicate');
+
+    // Refuses to resurrect a deleted tombstone on update
+    const zombie = actions.commitLatex({ id: dup.id, content: 'zombie', mode: 'math', color: 'ink' });
+    assert(zombie === null && state.get(dup.id).deleted === true, 'refuses to resurrect deleted tombstone');
 
     history.undo();
     assert(state.getAllActive().length === 2, 'undo restored deleted duplicate');
@@ -835,6 +874,84 @@ export async function runTests() {
       }
     });
   }
+
+  await test('Storage defaults match system theme, default to dotted, and remember user prefs', () => {
+    const hadWindow = typeof globalThis.window !== 'undefined';
+    const origMatchMedia = hadWindow ? globalThis.window.matchMedia : undefined;
+    const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+    const mem = new Map();
+    const fakeStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+      removeItem: (k) => mem.delete(k),
+      clear: () => mem.clear(),
+    };
+    let darkSystem = true;
+    const fakeMatchMedia = (q) => ({ matches: darkSystem && q.includes('dark') });
+    let mockedStorage = false;
+
+    try {
+      if (!hadWindow) {
+        /** @type {any} */ (globalThis).window = { matchMedia: fakeMatchMedia };
+      } else {
+        globalThis.window.matchMedia = fakeMatchMedia;
+      }
+      try {
+        Object.defineProperty(globalThis, 'localStorage', {
+          configurable: true,
+          writable: true,
+          value: fakeStorage,
+        });
+        mockedStorage = true;
+      } catch {
+        // Fallback if browser locks localStorage property
+      }
+
+      if (mockedStorage) {
+        assert(!hasSavedTheme(), 'no theme saved initially');
+        assert(getSystemTheme() === 'blackboard', 'dark system maps to blackboard');
+        assert(loadTheme() === 'blackboard', 'unsaved theme follows dark system');
+
+        darkSystem = false;
+        assert(getSystemTheme() === 'whiteboard', 'light system maps to whiteboard');
+        assert(loadTheme() === 'whiteboard', 'unsaved theme follows light system');
+
+        assert(loadDefaultPattern() === 'dotted', 'default pattern is dotted');
+        assert(loadDefaultLayout() === 'infinite', 'default layout is infinite');
+        assert(loadDefaultOrientation() === 'portrait', 'default orientation is portrait');
+
+        saveTheme('yellow');
+        darkSystem = true;
+        assert(hasSavedTheme(), 'explicit theme marked saved');
+        assert(loadTheme() === 'yellow', 'explicit theme overrides system theme');
+
+        saveDefaultPattern('lines');
+        saveDefaultLayout('a5');
+        saveDefaultOrientation('landscape');
+        assert(loadDefaultPattern() === 'lines', 'saved pattern persists');
+        assert(loadDefaultLayout() === 'a5', 'saved layout persists');
+        assert(loadDefaultOrientation() === 'landscape', 'saved orientation persists');
+
+        assert(!loadCompactToolbar(), 'compact toolbar defaults off');
+        saveCompactToolbar(true);
+        assert(loadCompactToolbar(), 'compact toolbar preference persists');
+      }
+    } finally {
+      if (!hadWindow) {
+        delete (/** @type {any} */ (globalThis).window);
+      } else {
+        globalThis.window.matchMedia = origMatchMedia;
+      }
+      if (mockedStorage) {
+        if (origStorageDesc) {
+          Object.defineProperty(globalThis, 'localStorage', origStorageDesc);
+        } else {
+          delete (/** @type {any} */ (globalThis).localStorage);
+        }
+      }
+    }
+  });
 
   return results;
 }

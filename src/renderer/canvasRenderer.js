@@ -62,6 +62,8 @@ export class CanvasRenderer {
 
     /** @type {import('../model/types.js').StrokeItem | null} */
     this.localDraft = null;
+    /** @type {import('../model/types.js').StrokeItem[] | null} */
+    this.localInkDraft = null;
     /** @type {Map<string, import('../model/types.js').StrokeItem>} */
     this.remoteDrafts = new Map();
 
@@ -99,6 +101,15 @@ export class CanvasRenderer {
    */
   setLocalDraft(stroke) {
     this.localDraft = stroke;
+    this.requestRender();
+  }
+
+  /**
+   * Set anchored ghost-ink strokes for the Math Ink tool (drawn subtly above static ink).
+   * @param {import('../model/types.js').StrokeItem[] | null} strokes
+   */
+  setLocalInkDraft(strokes) {
+    this.localInkDraft = strokes && strokes.length > 0 ? strokes : null;
     this.requestRender();
   }
 
@@ -149,13 +160,18 @@ export class CanvasRenderer {
     ctx.drawImage(this._staticCanvas, 0, 0);
 
     // Draw only active in-progress strokes on top of the cached static layer
-    if (this.localDraft || this.remoteDrafts.size > 0) {
+    if (this.localDraft || this.localInkDraft || this.remoteDrafts.size > 0) {
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       ctx.translate(vp.x, vp.y);
       ctx.scale(vp.scale, vp.scale);
 
       for (const draft of this.remoteDrafts.values()) {
         this._drawStroke(ctx, draft, theme, 0.85);
+      }
+      if (this.localInkDraft) {
+        for (const s of this.localInkDraft) {
+          this._drawStroke(ctx, s, theme, 0.55);
+        }
       }
       if (this.localDraft) {
         this._drawStroke(ctx, this.localDraft, theme);

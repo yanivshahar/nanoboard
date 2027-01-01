@@ -1,8 +1,8 @@
 import { createEventBus } from './core/eventBus.js';
 import { Viewport } from './core/viewport.js?v=17';
 import { BoardState } from './core/state.js?v=17';
-import { HistoryManager } from './core/history.js?v=17';
-import { createBoardActions } from './core/actions.js?v=17';
+import { HistoryManager } from './core/history.js?v=27';
+import { createBoardActions } from './core/actions.js?v=19';
 import {
   THEME_LABELS,
   nextTheme,
@@ -15,35 +15,45 @@ import {
   isNotebookLayout,
   nextPattern,
 } from './model/notebook.js?v=17';
-import { CanvasRenderer } from './renderer/canvasRenderer.js?v=17';
-import { LatexOverlay } from './renderer/latexOverlay.js?v=14';
+import { CanvasRenderer } from './renderer/canvasRenderer.js?v=19';
+import { LatexOverlay } from './renderer/latexOverlay.js?v=19';
 import { CursorOverlay } from './renderer/cursorOverlay.js';
-import { ToolRegistry } from './tools/toolRegistry.js?v=17';
+import { ToolRegistry } from './tools/toolRegistry.js?v=29';
 import { createPenTool } from './tools/penTool.js';
+import { createMathInkTool } from './tools/mathInkTool.js?v=29';
 import { createEraserTool } from './tools/eraserTool.js?v=17';
 import { createLatexTool } from './tools/latexTool.js';
-import { createSelectTool } from './tools/selectTool.js?v=17';
+import { createSelectTool } from './tools/selectTool.js?v=27';
 import { createPanTool } from './tools/panTool.js';
 import { MqttRelayTransport } from './sync/mqttRelayTransport.js';
 import { BroadcastTransport } from './sync/broadcastTransport.js';
 import { CompositeTransport } from './sync/compositeTransport.js';
-import { SyncEngine } from './sync/syncEngine.js?v=14';
+import { SyncEngine } from './sync/syncEngine.js?v=19';
 import {
+  hasSavedTheme,
   loadTheme,
   saveTheme,
   loadDefaultPattern,
   saveDefaultPattern,
+  loadDefaultLayout,
+  saveDefaultLayout,
+  loadDefaultOrientation,
+  saveDefaultOrientation,
+  loadMathInkAutoCommit,
+  saveMathInkAutoCommit,
+  loadCompactToolbar,
+  saveCompactToolbar,
   loadRoomSnapshot,
   saveRoomSnapshot,
   exportBoardJson,
   importBoardJson,
-} from './sync/storage.js?v=17';
-import { exportBoardLatex, generateLatexDocument } from './export/latexExport.js?v=17';
-import { exportBoardPdf } from './export/pdfExport.js?v=17';
-import { ToolbarUI } from './ui/toolbar.js?v=17';
-import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=17';
+} from './sync/storage.js?v=24';
+import { exportBoardLatex, generateLatexDocument } from './export/latexExport.js?v=19';
+import { exportBoardPdf } from './export/pdfExport.js?v=19';
+import { ToolbarUI } from './ui/toolbar.js?v=24';
+import { RoomBarUI, generateRoomId, getRoomIdFromHash } from './ui/roomBar.js?v=26';
 import { PageBarUI } from './ui/pageBar.js?v=17';
-import { LatexEditorUI } from './ui/latexEditor.js?v=14';
+import { LatexEditorUI } from './ui/latexEditor.js?v=28';
 import { showToast } from './ui/toast.js';
 
 const PATTERN_LABELS = {
@@ -64,6 +74,7 @@ async function bootstrap() {
   const stylePopoverEl = /** @type {HTMLElement | null} */ (document.getElementById('style-popover'));
   const selectionBarEl = /** @type {HTMLElement} */ (document.getElementById('selection-bar'));
   const latexEditorEl = /** @type {HTMLElement} */ (document.getElementById('latex-editor-root'));
+  const mathInkStripEl = /** @type {HTMLElement} */ (document.getElementById('math-ink-strip'));
   const modalRootEl = /** @type {HTMLElement} */ (document.getElementById('modal-root'));
   const printRootEl = /** @type {HTMLElement} */ (document.getElementById('print-root'));
 
@@ -77,10 +88,15 @@ async function bootstrap() {
 
   const state = new BoardState(bus);
   let theme = loadTheme();
+  let compactToolbar = loadCompactToolbar();
   let katexLib = null;
   let currentRoomId = '';
   let userMovedCameraInRoom = false;
   let lastKnownLayout = state.getConfig().layout;
+  let tools = null;
+  let toolbar = null;
+  let roomBar = null;
+  let pageBar = null;
 
   function syncMetaThemeColor() {
     const surface = resolveSurface(theme);
@@ -91,11 +107,11 @@ async function bootstrap() {
     }
   }
 
-  function applyTheme(next) {
+  function applyTheme(next, { persist = true } = {}) {
     theme = normalizeTheme(next);
     document.documentElement.dataset.theme = theme;
     syncMetaThemeColor();
-    saveTheme(theme);
+    if (persist) saveTheme(theme);
     bus.emit('theme:change', { theme });
   }
 
@@ -105,8 +121,31 @@ async function bootstrap() {
     syncMetaThemeColor();
   }
 
-  applyTheme(theme);
+  function applyCompactToolbar(next, { persist = true } = {}) {
+    compactToolbar = Boolean(next);
+    document.documentElement.dataset.compactToolbar = compactToolbar ? '1' : '0';
+    if (persist) saveCompactToolbar(compactToolbar);
+    if (!compactToolbar) toolbar?.closePopover();
+  }
+
+  applyTheme(theme, { persist: false });
+  applyCompactToolbar(compactToolbar, { persist: false });
   syncLayoutAttribute();
+
+  // Follow live OS dark/light switches until the user explicitly chooses a surface
+  if (typeof window.matchMedia === 'function') {
+    const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSystemThemeChange = (e) => {
+      if (!hasSavedTheme()) {
+        applyTheme(e.matches ? 'blackboard' : 'whiteboard', { persist: false });
+      }
+    };
+    if (typeof darkMq.addEventListener === 'function') {
+      darkMq.addEventListener('change', onSystemThemeChange);
+    } else if (typeof darkMq.addListener === 'function') {
+      darkMq.addListener(onSystemThemeChange);
+    }
+  }
 
   // 2. Sync & transport layer (E2EE MQTT-over-WSS relay + local BroadcastChannel)
   const transport = new CompositeTransport([
@@ -118,10 +157,6 @@ async function bootstrap() {
   const history = new HistoryManager(state, getClientId, bus);
 
   // 3. Renderers & reusable board actions
-  let tools = null;
-  let toolbar = null;
-  let roomBar = null;
-  let pageBar = null;
   const getSelectedId = () => (tools ? tools.selectedId : null);
   const setSelectedId = (id) => tools?.setSelectedId(id);
 
@@ -165,6 +200,7 @@ async function bootstrap() {
   function selectLayout(layout) {
     const prev = state.getConfig().layout;
     actions.setLayout(layout);
+    saveDefaultLayout(layout);
     if (prev !== layout) {
       if (isNotebookLayout(layout)) {
         actions.focusPage(0);
@@ -180,6 +216,7 @@ async function bootstrap() {
     // Capture active page BEFORE updating orientation (stride changes synchronously on config:change)
     const activePage = pageBar ? pageBar.getCurrentPageIndex() : 0;
     actions.setOrientation(orientation);
+    saveDefaultOrientation(orientation);
     if (prevCfg.orientation !== orientation && isNotebookLayout(prevCfg.layout)) {
       actions.focusPage(activePage);
       showToast(`${prevCfg.layout.toUpperCase()} ${orientation === 'landscape' ? 'Landscape' : 'Portrait'}`);
@@ -249,6 +286,11 @@ async function bootstrap() {
     viewport,
     history,
     isModalOrEditorOpen: () => latexEditor.isOpen() || Boolean(roomBar?.isModalOpen()),
+    hitTestLatex: (wx, wy) => latexOverlay.hitTestLatex(wx, wy, 0),
+    isNearSelectedHandle: (wx, wy) => {
+      const selId = tools?.selectedId;
+      return selId ? Boolean(latexOverlay.getSelectedHandleHit(selId, wx, wy, viewport.scale)) : false;
+    },
     onOpenLatexNode: openExistingLatex,
     onToggleTheme: () => {
       const next = nextTheme(theme);
@@ -322,6 +364,30 @@ async function bootstrap() {
       onDraftStroke: (stroke) => syncEngine.sendDraftStroke(stroke),
     })
   );
+  const mathInkTool = createMathInkTool({
+    bus,
+    state,
+    stageEl,
+    stripRootEl: mathInkStripEl,
+    viewport,
+    renderer: canvasRenderer,
+    latexOverlay,
+    getTheme: () => theme,
+    getColor: () => tools.activeColor,
+    getSize: () => tools.activeSize,
+    getKatex: () => katexLib,
+    getClientId,
+    onResetView: resetOrFitView,
+    autoCommit: loadMathInkAutoCommit(),
+    onAutoCommitChange: (enabled) => saveMathInkAutoCommit(enabled),
+    onUndoBoard: () => history.undo(),
+    onCommitMove: (before, after) => history.push([before], [after], { positionOnly: true }),
+    onCommitLatex: (payload) => actions.commitLatex(payload),
+    onOpenLatexEditor: (payload, onSave) => latexEditor.open(payload, onSave),
+    onLatexDraft: (draft) => syncEngine.sendLatexDraft(draft),
+    onToast: (msg) => showToast(msg),
+  });
+  tools.register(mathInkTool);
   tools.register(createEraserTool({ state, history, latexOverlay, getClientId, getScale: () => viewport.scale }));
   tools.register(
     createLatexTool({
@@ -418,6 +484,7 @@ async function bootstrap() {
     if (!roomId || roomId === currentRoomId) return;
     flushSave();
     latexEditor.close();
+    mathInkTool.resetForRoom();
     roomBar?.closePopovers();
     roomBar?.closeModal();
     pageBar?.closePopover();
@@ -425,6 +492,7 @@ async function bootstrap() {
     tools.setSelectedId(null);
     cursorOverlay.clear();
     canvasRenderer.clearRemoteDrafts();
+    latexOverlay.clearRemoteDrafts();
     history.clear();
     userMovedCameraInRoom = false;
 
@@ -437,7 +505,11 @@ async function bootstrap() {
     }
 
     const snap = loadRoomSnapshot(roomId);
-    state.resetForRoom(snap.items, snap.config, { pattern: loadDefaultPattern() });
+    state.resetForRoom(snap.items, snap.config, {
+      pattern: loadDefaultPattern(),
+      layout: loadDefaultLayout(),
+      orientation: loadDefaultOrientation(),
+    });
     lastKnownLayout = state.getConfig().layout;
     if (isNotebookLayout(lastKnownLayout)) {
       actions.focusPage(0);
@@ -454,10 +526,20 @@ async function bootstrap() {
     getRoomId: () => currentRoomId,
     getTheme: () => theme,
     getConfig: () => state.getConfig(),
+    onToggleTheme: () => {
+      const next = nextTheme(theme);
+      applyTheme(next);
+      showToast(`Surface: ${THEME_LABELS[next]}`);
+    },
     onSelectTheme: (next) => applyTheme(next),
     onSelectPattern: (pattern) => selectPattern(pattern),
     onSelectLayout: (layout) => selectLayout(layout),
     onSelectOrientation: (orientation) => selectOrientation(orientation),
+    getCompactToolbar: () => compactToolbar,
+    onToggleCompactToolbar: () => {
+      applyCompactToolbar(!compactToolbar);
+      showToast(compactToolbar ? 'Compact toolbar ON' : 'Full toolbar');
+    },
     onFitView: resetOrFitView,
     onSwitchRoom: (roomId) => {
       enterRoom(roomId, true);
@@ -565,6 +647,7 @@ async function bootstrap() {
     canvasRenderer.markStaticDirty();
     latexOverlay.syncViewport();
     cursorOverlay.syncViewport();
+    mathInkTool.syncViewport();
   });
   bus.on('state:change', ({ source }) => {
     canvasRenderer.markStaticDirty();
@@ -589,6 +672,10 @@ async function bootstrap() {
   bus.on('theme:change', () => {
     canvasRenderer.markStaticDirty();
     latexOverlay.syncStyles();
+    mathInkTool.syncStyle();
+  });
+  bus.on('style:change', () => {
+    mathInkTool.syncStyle();
   });
   bus.on('selection:change', () => {
     canvasRenderer.markStaticDirty();
@@ -596,9 +683,11 @@ async function bootstrap() {
   });
   bus.on('remote:cursor', (info) => cursorOverlay.updateCursor(info));
   bus.on('remote:draft', ({ clientId, stroke }) => canvasRenderer.setRemoteDraft(clientId, stroke));
+  bus.on('remote:latexDraft', ({ clientId, draft }) => latexOverlay.setRemoteDraft(clientId, draft));
   bus.on('peer:leave', ({ clientId }) => {
     cursorOverlay.removeCursor(clientId);
     canvasRenderer.setRemoteDraft(clientId, null);
+    latexOverlay.setRemoteDraft(clientId, null);
   });
 
   window.addEventListener('hashchange', () => {
@@ -611,6 +700,7 @@ async function bootstrap() {
     .then((mod) => {
       katexLib = mod.default || mod;
       latexOverlay.syncAll(true);
+      mathInkTool.syncStyle();
     })
     .catch((err) => {
       console.warn('[nanoboard] KaTeX failed to load:', err);
